@@ -1,0 +1,3 @@
+[target.x86_64-pc-windows-msvc]
+# Один portable .exe без внешнего MSVC-рантайма.
+rustflags = ["-C", "target-feature=+crt-static"]

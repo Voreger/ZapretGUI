@@ -1,0 +1,39 @@
+import { Theme } from "../theme.slint";
+
+export component Card inherits Rectangle {
+    in property <string> title: "";
+    in property <string> subtitle: "";
+    in property <length> content-spacing: 12px;
+
+    vertical-stretch: 0;
+    background: Theme.card;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+
+        if root.title != "" || root.subtitle != "" : VerticalLayout {
+            spacing: 3px;
+
+            if root.title != "" : Text {
+                text: root.title;
+                font-size: 16px;
+                font-weight: 600;
+                color: Theme.text;
+                wrap: no-wrap;
+            }
+
+            if root.subtitle != "" : Text {
+                text: root.subtitle;
+                font-size: 13px;
+                color: Theme.text-muted;
+                wrap: word-wrap;
+            }
+        }
+
+        @children
+    }
+}

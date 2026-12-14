@@ -1,0 +1,49 @@
+import { Theme } from "../theme.slint";
+
+export component AppButton inherits Rectangle {
+    in property <string> text: "";
+    in property <bool> enabled: true;
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    in property <bool> small: false;
+    callback clicked();
+
+    height: root.small ? 30px : 34px;
+    min-width: root.small ? 84px : 116px;
+    border-radius: Theme.radius-small;
+    border-width: root.primary ? 0px : 1px;
+    border-color: !root.enabled ? Theme.border
+        : root.primary && root.danger ? transparent
+        : root.danger ? Theme.danger-border
+        : Theme.border;
+    background: !root.enabled ? Theme.control
+        : root.primary && root.danger ? (touch.has-hover ? (touch.pressed ? Theme.danger-pressed : Theme.danger-hover) : Theme.danger)
+        : root.primary ? (touch.has-hover ? (touch.pressed ? Theme.accent-pressed : Theme.accent-hover) : Theme.accent)
+        : root.danger ? (touch.has-hover ? Theme.danger-soft : Theme.card)
+        : (touch.has-hover ? Theme.hover : Theme.card);
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+
+        Text {
+            text: root.text;
+            font-size: 14px;
+            font-weight: root.primary ? 600 : 400;
+            color: !root.enabled ? Theme.text-disabled
+                : root.primary ? Theme.on-accent
+                : root.danger ? Theme.danger
+                : Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}

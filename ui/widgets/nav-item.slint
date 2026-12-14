@@ -1,0 +1,41 @@
+import { Theme } from "../theme.slint";
+
+export component NavItem inherits Rectangle {
+    in property <string> text: "";
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: 40px;
+    border-radius: Theme.radius-small;
+    background: root.selected ? Theme.nav-selected : (touch.has-hover ? Theme.hover : transparent);
+
+    // Акцентная полоска у выбранного пункта.
+    Rectangle {
+        x: 0px;
+        y: 9px;
+        width: 3px;
+        height: root.height - 18px;
+        border-radius: 2px;
+        background: root.selected ? Theme.accent : transparent;
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+
+        Text {
+            text: root.text;
+            font-size: 14px;
+            font-weight: root.selected ? 600 : 400;
+            color: root.selected ? Theme.accent : Theme.text;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}

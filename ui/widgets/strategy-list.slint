@@ -1,0 +1,94 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+
+export component StrategyList inherits Rectangle {
+    in property <[string]> strategies: [];
+    in property <int> selected: 0;
+    in property <bool> running: false;
+
+    callback select(int);
+    callback launch(int);
+
+    height: 248px;
+    width: 100%;
+
+    list := ListView {
+        width: 100%;
+
+        for s[i] in root.strategies : Rectangle {
+            height: 40px;
+            border-radius: 6px;
+            background: i == root.selected ? Theme.accent-soft
+                : (tap.has-hover ? Theme.hover : transparent);
+
+            Rectangle {
+                x: 0px;
+                y: 8px;
+                width: 3px;
+                height: root.height - 16px;
+                border-radius: 2px;
+                background: i == root.selected ? Theme.accent : transparent;
+            }
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 10px;
+
+                Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 12px;
+                    background: i == root.selected ? Theme.accent : Theme.badge;
+
+                    Text {
+                        text: "\{i + 1}";
+                        font-size: 11px;
+                        font-weight: 600;
+                        color: i == root.selected ? Theme.on-accent : Theme.text-muted;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Text {
+                    text: s;
+                    font-size: 14px;
+                    font-weight: i == root.selected ? 600 : 400;
+                    color: i == root.selected ? Theme.accent : Theme.text;
+                    vertical-alignment: center;
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                if i == root.selected : Text {
+                    text: root.running ? "активна" : "выбрана";
+                    font-size: 11px;
+                    color: Theme.accent;
+                    vertical-alignment: center;
+                }
+            }
+
+            tap := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.select(i); }
+                double-clicked => { root.launch(i); }
+            }
+        }
+    }
+
+    changed selected => {
+        if selected >= 0 {
+            list.ensure-row-visible(selected, ScrollBehavior.instant);
+        }
+    }
+
+    // Модель приходит после создания компонента: как только список получил
+    // реальную высоту, прокручиваем к выбранной стратегии.
+    private property <length> content-h: list.content-height;
+    changed content-h => {
+        if selected >= 0 && root.strategies.length > 0 {
+            list.ensure-row-visible(selected, ScrollBehavior.instant);
+        }
+    }
+}

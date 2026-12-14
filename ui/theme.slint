@@ -1,0 +1,43 @@
+export global Theme {
+    // true = тёмная тема. Выставляется из Rust при старте и при смене темы.
+    in-out property <bool> dark: false;
+
+    out property <color> bg: dark ? #1f1f1f : #f3f3f3;
+    out property <color> card: dark ? #2b2b2b : #ffffff;
+    out property <color> sidebar: dark ? #262626 : #ececec;
+    out property <color> nav-selected: dark ? #343434 : #ffffff;
+    out property <color> border: dark ? #3a3a3a : #e1e1e1;
+    out property <color> border-strong: dark ? #4d4d4d : #cfcfcf;
+    out property <color> text: dark ? #f2f2f2 : #1b1b1b;
+    out property <color> text-muted: dark ? #a8a8a8 : #6b6b6b;
+    out property <color> text-disabled: dark ? #6f6f6f : #9a9a9a;
+    out property <color> accent: dark ? #60cdff : #0067c0;
+    out property <color> accent-hover: dark ? #7ad6ff : #1a76c6;
+    out property <color> accent-pressed: dark ? #4fb6e8 : #00579f;
+    out property <color> accent-soft: dark ? #17394d : #e5f0fa;
+    out property <color> accent-border: dark ? #2b5a7a : #bcd9f2;
+    out property <color> on-accent: dark ? #101010 : #ffffff;
+    out property <color> danger: dark ? #ff7b72 : #c42b1c;
+    out property <color> danger-hover: dark ? #ff958d : #a82618;
+    out property <color> danger-pressed: dark ? #e6655c : #8e2318;
+    out property <color> danger-soft: dark ? #3d2422 : #fdecea;
+    out property <color> danger-border: dark ? #7a3b36 : #e3b3ae;
+    out property <color> success: dark ? #6ccb5f : #0f7b0f;
+    out property <color> success-soft: dark ? #1f3520 : #e8f5e8;
+    out property <color> success-border: dark ? #2f5a35 : #bfe0bf;
+    out property <color> warning: dark ? #e8b339 : #9a6700;
+    out property <color> warning-soft: dark ? #3a2f14 : #fff4ce;
+    out property <color> warning-border: dark ? #5c4a1c : #ecd9a0;
+    out property <color> hover: dark ? #343434 : #e9e9e9;
+    out property <color> control: dark ? #303030 : #fbfbfb;
+    out property <color> control-off: dark ? #5a5a5a : #d3d3d3;
+    out property <color> toggle-thumb: dark ? #f2f2f2 : #ffffff;
+    out property <color> badge: dark ? #3d3d3d : #ededed;
+    out property <color> neutral: dark ? #8a8a8a : #9e9e9e;
+    out property <color> log-bg: #141414;
+    out property <color> log-text: #d4d4d4;
+    out property <color> log-border: dark ? #3a3a3a : #333333;
+    out property <length> radius: 8px;
+    out property <length> radius-small: 6px;
+    out property <length> gap: 8px;
+}

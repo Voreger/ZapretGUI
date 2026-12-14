@@ -361,3 +361,8 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+# Rust / Cargo
+target/
+
+# Локальный конфиг portable-сборки
+ZapretGUI.config.json
