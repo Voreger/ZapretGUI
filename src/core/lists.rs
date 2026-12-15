@@ -135,7 +135,7 @@ pub fn update_ipset(version: &VersionInfo) -> Result<String, String> {
     ))
 }
 
-fn download_curl(url: &str, out: &std::path::Path) -> bool {
+pub(crate) fn download_curl(url: &str, out: &std::path::Path) -> bool {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 

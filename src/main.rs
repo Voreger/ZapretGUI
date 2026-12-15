@@ -10,22 +10,29 @@ use config::{Config, Preset};
 use core::discovery::{find_strategies, find_versions, VersionInfo};
 use core::runner::Runner;
 use core::service::{self, ServiceStatus};
+use core::tests::{self as test_reports, TestSummary};
+use core::updates::{self, ReleaseInfo};
 use core::{lists, strategy};
 use slint::{ComponentHandle, ModelRc, VecModel};
+use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MAX_LOG_LEN: usize = 200_000;
+const MAX_TEST_OUTPUT: usize = 500_000;
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 struct AppState {
     config: Config,
     versions: Vec<VersionInfo>,
     strategies: Vec<String>,
+    best_strategy: Option<String>,
+    test_report: Option<TestSummary>,
+    latest_release: Option<ReleaseInfo>,
     runner: Arc<Runner>,
     service: ServiceStatus,
     /// Процесс winws, запущенный не этим экземпляром приложения
@@ -62,15 +69,6 @@ fn selected_strategy(state: &AppState) -> Option<String> {
         .or_else(|| state.strategies.first().cloned())
 }
 
-fn set_strategies_model(ui: &AppWindow, state: &AppState) {
-    let names: Vec<slint::SharedString> = state
-        .strategies
-        .iter()
-        .map(|s| slint::SharedString::from(s.clone()))
-        .collect();
-    ui.set_strategies(ModelRc::new(VecModel::from(names)));
-}
-
 fn set_versions_model(ui: &AppWindow, state: &AppState) {
     let labels: Vec<slint::SharedString> = state
         .versions
@@ -78,6 +76,86 @@ fn set_versions_model(ui: &AppWindow, state: &AppState) {
         .map(|v| slint::SharedString::from(v.label()))
         .collect();
     ui.set_versions(ModelRc::new(VecModel::from(labels)));
+}
+
+fn push_test_output(ui: &AppWindow, line: impl AsRef<str>) {
+    let text = append_output(ui.get_test_output().to_string(), line.as_ref());
+    ui.set_test_output(text.into());
+}
+
+fn push_diag_output(ui: &AppWindow, line: impl AsRef<str>) {
+    let text = append_output(ui.get_diag_output().to_string(), line.as_ref());
+    ui.set_diag_output(text.into());
+}
+
+fn append_output(mut text: String, line: &str) -> String {
+    if text.len() > MAX_TEST_OUTPUT {
+        text.clear();
+        text.push_str("[Zapret GUI] Вывод очищен (достигнут лимит).\n");
+    }
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(line);
+    text
+}
+
+fn stars_for(rating: f32) -> String {
+    let full = rating.round().clamp(0.0, 5.0) as usize;
+    format!("{}{}", "★".repeat(full), "☆".repeat(5 - full))
+}
+
+fn ratings_note(state: &AppState) -> String {
+    match &state.test_report {
+        Some(report) => {
+            let best = state.best_strategy.as_deref().unwrap_or("—");
+            format!(
+                "Рейтинг из отчёта {}. Лучшая стратегия: {}.",
+                report.file_name(),
+                best
+            )
+        }
+        None => "Рейтинги появятся после тестов на странице «Диагностика».".into(),
+    }
+}
+
+fn refresh_strategy_cards(ui: &AppWindow, state: &AppState) {
+    let selected = ui.get_selected_strategy();
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+
+    for (index, name) in state.strategies.iter().enumerate() {
+        let rating = state
+            .test_report
+            .as_ref()
+            .and_then(|report| report.rating(name));
+        let card = StrategyCardItem {
+            index: index as i32,
+            name: name.clone().into(),
+            rating: rating.map(|r| format!("{r:.1}")).unwrap_or_default().into(),
+            stars: rating.map(stars_for).unwrap_or_default().into(),
+            selected: index as i32 == selected,
+            best: state.best_strategy.as_deref() == Some(name.as_str()),
+        };
+
+        if index % 2 == 0 {
+            left.push(card);
+        } else {
+            right.push(card);
+        }
+    }
+
+    ui.set_strategy_column_a(ModelRc::new(VecModel::from(left)));
+    ui.set_strategy_column_b(ModelRc::new(VecModel::from(right)));
+    ui.set_strategy_count(state.strategies.len() as i32);
+}
+
+fn apply_ratings(ui: &AppWindow, state: &mut AppState, summary: Option<TestSummary>) {
+    state.best_strategy = summary.as_ref().and_then(|report| report.best.clone());
+    state.test_report = summary;
+
+    ui.set_ratings_note(ratings_note(state).into());
+    refresh_strategy_cards(ui, state);
 }
 
 fn set_busy(ui: &AppWindow, busy: bool, text: &str) {
@@ -224,16 +302,25 @@ fn reinstall_service_after_preset(
     state: &Arc<Mutex<AppState>>,
     version: VersionInfo,
     strategy_name: String,
+    start: bool,
+    restart_manual: bool,
 ) {
     push_log(
         ui,
-        format!("Переустановка службы под пресет: {strategy_name}…"),
+        format!(
+            "Переустановка службы под новую конфигурацию: {strategy_name}{}…",
+            if start {
+                ""
+            } else {
+                " (без запуска)"
+            }
+        ),
     );
     set_busy(ui, true, "Переустановка службы…");
     let ui_weak = ui.as_weak();
     let state = state.clone();
     std::thread::spawn(move || {
-        let result = service::install(&version, &strategy_name);
+        let result = service::install_with_start(&version, &strategy_name, start);
         let svc = service::status();
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = ui_weak.upgrade() {
@@ -243,6 +330,16 @@ fn reinstall_service_after_preset(
                     Err(err) => push_log(&ui, format!("Ошибка переустановки службы: {err}")),
                 }
                 apply_service_status(&ui, &mut state.lock().unwrap(), svc);
+                if restart_manual {
+                    let mut st = state.lock().unwrap();
+                    if let Err(err) = start_selected(&ui, &mut st) {
+                        push_log(
+                            &ui,
+                            format!("Не удалось запустить стратегию после смены службы: {err}"),
+                        );
+                        update_status_summary(&ui, &st);
+                    }
+                }
             }
         });
     });
@@ -314,11 +411,12 @@ fn apply_preset(ui: &AppWindow, state: &Arc<Mutex<AppState>>, index: i32) {
         return;
     }
 
-    let (was_manual, was_service) = {
+    let (was_manual, was_service, service_installed) = {
         let st = state.lock().unwrap();
         (
             st.runner.is_running() || st.external_running,
             st.service.running,
+            st.service.installed,
         )
     };
 
@@ -394,17 +492,17 @@ fn apply_preset(ui: &AppWindow, state: &Arc<Mutex<AppState>>, index: i32) {
             ),
         );
         platform::tray::notify(&format!("Пресет «{}» применён", preset.name));
-
-        if !was_manual && !was_service && st.service.installed {
-            push_log(
-                ui,
-                "Служба установлена со старой стратегией — переустанови её на странице «Служба».",
-            );
-        }
     }
 
-    if was_service {
-        reinstall_service_after_preset(ui, state, version, preset.strategy);
+    if service_installed {
+        reinstall_service_after_preset(
+            ui,
+            state,
+            version,
+            preset.strategy,
+            was_service,
+            was_manual,
+        );
     } else if was_manual {
         std::thread::sleep(Duration::from_millis(300));
         let mut st = state.lock().unwrap();
@@ -466,6 +564,7 @@ fn update_status_summary(ui: &AppWindow, state: &AppState) {
     }
 
     platform::tray::set_state(ui.get_running(), state.service.running);
+    refresh_strategy_cards(ui, state);
 }
 
 fn apply_service_status(ui: &AppWindow, state: &mut AppState, svc: ServiceStatus) {
@@ -526,7 +625,8 @@ fn reload_versions(ui: &AppWindow, state: &mut AppState, announce: bool) {
         state.versions.clear();
         state.strategies.clear();
         set_versions_model(ui, state);
-        set_strategies_model(ui, state);
+        ui.set_selected_version_name("—".into());
+        apply_ratings(ui, state, None);
         return;
     };
 
@@ -537,7 +637,8 @@ fn reload_versions(ui: &AppWindow, state: &mut AppState, announce: bool) {
 
     if state.versions.is_empty() {
         state.strategies.clear();
-        set_strategies_model(ui, state);
+        ui.set_selected_version_name("—".into());
+        apply_ratings(ui, state, None);
         push_log(
             ui,
             format!(
@@ -569,8 +670,9 @@ fn select_version(ui: &AppWindow, state: &mut AppState, index: i32) {
 
     state.config.selected_version = Some(version.name.clone());
     state.strategies = find_strategies(&version);
-    set_strategies_model(ui, state);
+    let ratings = test_reports::load_latest(&version);
     ui.set_selected_version(index);
+    ui.set_selected_version_name(version.label().into());
 
     let chosen = state
         .config
@@ -604,6 +706,7 @@ fn select_version(ui: &AppWindow, state: &mut AppState, index: i32) {
 
     update_status_summary(ui, state);
     set_presets_model(ui, state);
+    apply_ratings(ui, state, ratings);
 }
 
 /// Запускает выбранную версию и стратегию. Не проверяет службу — это делает
@@ -637,6 +740,7 @@ fn start_selected(ui: &AppWindow, state: &mut AppState) -> Result<(), String> {
     ui.set_status_detail(format!("Стратегия: {name}").into());
     ui.set_selected_strategy_name(name.clone().into());
     platform::tray::set_state(true, state.service.running);
+    refresh_strategy_cards(ui, state);
 
     push_log(ui, format!("Запуск: {} — {}", version.binary_name(), name));
     Ok(())
@@ -672,6 +776,188 @@ fn restart_after_filter(ui: &AppWindow, state: &mut AppState) {
     }
 }
 
+/// Останавливает текущий запуск, применяет изменение и возвращает всё обратно.
+fn switch_selection(
+    ui: &AppWindow,
+    state: &Arc<Mutex<AppState>>,
+    change: impl FnOnce(&mut AppState),
+) {
+    let mut st = state.lock().unwrap();
+    let was_manual = st.runner.is_running() || st.external_running;
+
+    if was_manual {
+        if let Err(err) = stop_selected(ui, &mut st) {
+            push_log(ui, format!("Не удалось остановить стратегию: {err}"));
+            return;
+        }
+        push_log(ui, "Стратегия остановлена перед сменой конфигурации.");
+    }
+
+    change(&mut st);
+
+    // Служба хранит аргументы запуска, поэтому её нужно переустановить под
+    // новую версию/стратегию, иначе останется старое подключение.
+    let (service, service_running) = if st.service.installed {
+        (
+            version_at(&st, ui.get_selected_version())
+                .zip(strategy_name(&st, ui.get_selected_strategy())),
+            st.service.running,
+        )
+    } else {
+        (None, false)
+    };
+    drop(st);
+
+    if let Some((version, strategy)) = service {
+        reinstall_service_after_preset(ui, state, version, strategy, service_running, was_manual);
+    } else if was_manual {
+        std::thread::sleep(Duration::from_millis(300));
+        let mut st = state.lock().unwrap();
+        if let Err(err) = start_selected(ui, &mut st) {
+            push_log(
+                ui,
+                format!("Не удалось запустить стратегию после смены: {err}"),
+            );
+            update_status_summary(ui, &mut st);
+        }
+    }
+}
+
+/// Запускает официальный `utils\test zapret.ps1` без интерактива и
+/// транслирует его вывод в панель тестов.
+fn run_test_script(version: &VersionInfo, ui_weak: &slint::Weak<AppWindow>) -> Result<(), String> {
+    let script = version.path.join("utils").join("test zapret.ps1");
+    if !script.is_file() {
+        return Err(format!("не найден {}", script.display()));
+    }
+
+    let mut child = Command::new("powershell.exe")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(&script)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("не удалось запустить скрипт тестов: {e}"))?;
+
+    // Отвечаем на первые два вопроса: standard tests и все конфиги.
+    let mut stdin = child.stdin.take();
+    if let Some(stdin) = stdin.as_mut() {
+        let _ = stdin.write_all(b"1\n1\n");
+        let _ = stdin.flush();
+    }
+
+    if let Some(stderr) = child.stderr.take() {
+        let ui_weak = ui_weak.clone();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(stderr);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                match reader.read_until(b'\n', &mut buf) {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        let line = String::from_utf8_lossy(&buf)
+                            .trim_end_matches(['\r', '\n'])
+                            .to_string();
+                        if line.is_empty() {
+                            continue;
+                        }
+                        let ui_weak = ui_weak.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = ui_weak.upgrade() {
+                                push_test_output(&ui, format!("[stderr] {line}"));
+                            }
+                        });
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+    }
+
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "не удалось читать вывод тестов".to_string())?;
+    let mut reader = BufReader::new(stdout);
+    let mut buf = Vec::new();
+    let mut saved = false;
+
+    loop {
+        buf.clear();
+        let read = match reader.read_until(b'\n', &mut buf) {
+            Ok(read) => read,
+            Err(_) => break,
+        };
+        if read == 0 {
+            break;
+        }
+
+        let line = String::from_utf8_lossy(&buf)
+            .trim_end_matches(['\r', '\n'])
+            .to_string();
+        if line.is_empty() {
+            continue;
+        }
+
+        let progress = parse_test_progress(&line);
+        let ui_weak = ui_weak.clone();
+        let text = line.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                push_test_output(&ui, &text);
+                if let Some((current, total, name)) = progress {
+                    ui.set_test_progress(if total > 0.0 {
+                        (current / total).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    });
+                    ui.set_test_progress_text(
+                        format!("Стратегия {current:.0} из {total:.0}: {name}").into(),
+                    );
+                }
+            }
+        });
+
+        let lower = line.to_lowercase();
+        if lower.contains("results saved to") {
+            saved = true;
+        }
+        if lower.contains("press any key") {
+            break;
+        }
+    }
+
+    let _ = child.kill();
+    let _ = child.wait();
+    drop(stdin);
+
+    if saved {
+        Ok(())
+    } else {
+        Err("скрипт завершился без сохранённого отчёта".into())
+    }
+}
+
+/// Разбирает строку прогресса вида `[3/17] general.bat`.
+fn parse_test_progress(line: &str) -> Option<(f32, f32, String)> {
+    let rest = line.trim().strip_prefix('[')?;
+    let (current, after) = rest.split_once('/')?;
+    let total = after.split(']').next()?;
+    let name = after
+        .split_once(']')
+        .map(|(_, name)| name.trim().to_string())
+        .unwrap_or_default();
+
+    Some((
+        current.trim().parse().ok()?,
+        total.trim().parse().ok()?,
+        name,
+    ))
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let no_elevate = std::env::var_os("ZAPRETGUI_NO_ELEVATE").is_some();
     if !no_elevate && !platform::elevation::is_admin() {
@@ -696,6 +982,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let mut state = AppState {
         versions: Vec::new(),
         strategies: Vec::new(),
+        best_strategy: None,
+        test_report: None,
+        latest_release: None,
         config,
         runner: Runner::new(),
         service: ServiceStatus::default(),
@@ -703,6 +992,8 @@ fn main() -> Result<(), slint::PlatformError> {
     };
 
     ui.set_app_version(APP_VERSION.into());
+    ui.set_selected_version_name("—".into());
+    ui.set_test_progress_text("".into());
     ui.set_zapret_root(
         state
             .config
@@ -719,6 +1010,7 @@ fn main() -> Result<(), slint::PlatformError> {
     if state.config.root.is_some() {
         reload_versions(&ui, &mut state, false);
     } else {
+        apply_ratings(&ui, &mut state, None);
         push_log(&ui, "Выбери папку с zapret, чтобы начать.");
     }
     set_presets_model(&ui, &state);
@@ -819,14 +1111,14 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = state.clone();
         ui.on_select_version(move |index| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            {
-                let st = state.lock().unwrap();
-                if st.runner.is_running() || st.external_running {
-                    push_log(&ui, "Останови стратегию, чтобы сменить версию zapret.");
-                    return;
-                }
+            if ui.get_busy() {
+                push_log(&ui, "Дождись завершения текущей операции.");
+                return;
             }
-            select_version(&ui, &mut state.lock().unwrap(), index);
+            if ui.get_selected_version() == index {
+                return;
+            }
+            switch_selection(&ui, &state, |st| select_version(&ui, st, index));
         });
     }
 
@@ -836,22 +1128,36 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = state.clone();
         ui.on_select_strategy(move |index| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut state = state.lock().unwrap();
-            if state.runner.is_running() || state.external_running {
-                push_log(&ui, "Останови стратегию, чтобы выбрать другую.");
+            if ui.get_busy() {
+                push_log(&ui, "Дождись завершения текущей операции.");
                 return;
             }
-            let Some(name) = strategy_name(&state, index) else {
-                return;
-            };
-            ui.set_selected_strategy(index);
-            ui.set_selected_strategy_name(name.clone().into());
-            state.config.selected_strategy = Some(name.clone());
-            state.config.save();
-            ui.set_filter_note(filter_note(&state).into());
-            update_status_summary(&ui, &state);
-            set_presets_model(&ui, &state);
-            push_log(&ui, format!("Выбрана стратегия: {name}"));
+
+            // Повторный щелчок по уже выбранной карточке не должен
+            // перезапускать стратегию (важно для двойного щелчка).
+            {
+                let st = state.lock().unwrap();
+                if ui.get_selected_strategy() == index
+                    && strategy_name(&st, index).as_deref()
+                        == st.config.selected_strategy.as_deref()
+                {
+                    return;
+                }
+            }
+
+            switch_selection(&ui, &state, |state| {
+                let Some(name) = strategy_name(state, index) else {
+                    return;
+                };
+                ui.set_selected_strategy(index);
+                ui.set_selected_strategy_name(name.clone().into());
+                state.config.selected_strategy = Some(name.clone());
+                state.config.save();
+                ui.set_filter_note(filter_note(state).into());
+                update_status_summary(&ui, state);
+                set_presets_model(&ui, state);
+                push_log(&ui, format!("Выбрана стратегия: {name}"));
+            });
         });
     }
 
@@ -1236,14 +1542,31 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = state.clone();
         ui.on_run_tests(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let version = {
-                let state = state.lock().unwrap();
-                version_at(&state, ui.get_selected_version())
+            if ui.get_test_running() || ui.get_busy() {
+                push_log(&ui, "Дождись завершения текущей операции.");
+                return;
+            }
+
+            let (version, was_manual, service_installed) = {
+                let st = state.lock().unwrap();
+                (
+                    version_at(&st, ui.get_selected_version()),
+                    st.runner.is_running() || st.external_running,
+                    st.service.installed,
+                )
             };
             let Some(version) = version else {
                 push_log(&ui, "Сначала выбери версию zapret.");
                 return;
             };
+
+            if service_installed {
+                let msg = "Тесты не запустятся: установлена служба zapret. Удали её на главной странице — официальный скрипт не работает при службе.";
+                push_log(&ui, msg);
+                ui.set_test_output(msg.into());
+                ui.set_test_progress_text("Служба установлена — тесты недоступны.".into());
+                return;
+            }
 
             let script = version.path.join("utils").join("test zapret.ps1");
             if !script.is_file() {
@@ -1251,43 +1574,82 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
 
-            push_log(&ui, format!("Запуск тестов: {}", script.display()));
-            set_busy(&ui, true, "Выполняются тесты zapret…");
-            let ui_weak = ui.as_weak();
-            std::thread::spawn(move || {
-                let script_path = script.display().to_string();
-                let output = Command::new("powershell.exe")
-                    .args([
-                        "-NoProfile",
-                        "-ExecutionPolicy",
-                        "Bypass",
-                        "-File",
-                        script_path.as_str(),
-                    ])
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .output();
+            if was_manual {
+                let mut st = state.lock().unwrap();
+                if let Err(err) = stop_selected(&ui, &mut st) {
+                    push_log(&ui, format!("Не удалось остановить стратегию: {err}"));
+                    return;
+                }
+                push_log(&ui, "Стратегия остановлена на время тестов.");
+            }
 
-                let lines: Vec<String> = match output {
-                    Ok(out) => {
-                        let text = String::from_utf8_lossy(&out.stdout);
-                        let err = String::from_utf8_lossy(&out.stderr);
-                        let mut lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
-                        lines.extend(err.lines().map(|l| format!("[stderr] {l}")));
-                        if lines.is_empty() {
-                            lines.push("[тесты] пустой вывод".into());
-                        }
-                        lines
-                    }
-                    Err(e) => vec![format!("[тесты] ошибка запуска: {e}")],
+            ui.set_test_output("".into());
+            ui.set_test_progress(0.0);
+            ui.set_test_running(true);
+            ui.set_test_progress_text("Запуск официального скрипта тестов…".into());
+            set_busy(&ui, true, "Тестирование стратегий…");
+            push_log(&ui, "Запущены тесты стратегий (официальный скрипт).");
+
+            let ui_weak = ui.as_weak();
+            let state = state.clone();
+            std::thread::spawn(move || {
+                let outcome = run_test_script(&version, &ui_weak);
+                let summary = if outcome.is_ok() {
+                    test_reports::load_latest(&version)
+                } else {
+                    None
                 };
+                let report_name = summary
+                    .as_ref()
+                    .map(|report| report.file_name())
+                    .unwrap_or_default();
 
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_weak.upgrade() {
                         set_busy(&ui, false, "");
-                        for line in lines {
-                            push_log(&ui, line);
+                        ui.set_test_running(false);
+
+                        match (&outcome, &summary) {
+                            (Ok(()), Some(_)) => {
+                                ui.set_test_progress(1.0);
+                                ui.set_test_progress_text(
+                                    format!("Готово. Отчёт: {report_name}").into(),
+                                );
+                                push_log(&ui, "Тесты завершены. Рейтинги обновлены.");
+                            }
+                            (Ok(()), None) => {
+                                ui.set_test_progress(1.0);
+                                ui.set_test_progress_text(
+                                    "Готово, но отчёт не найден или не разобран.".into(),
+                                );
+                                push_log(
+                                    &ui,
+                                    "Тесты завершены, но отчёт не найден или не разобран.",
+                                );
+                            }
+                            (Err(err), _) => {
+                                ui.set_test_progress_text(format!("Ошибка: {err}").into());
+                                push_test_output(&ui, format!("[ошибка] {err}"));
+                                push_log(&ui, format!("Тесты: {err}"));
+                            }
                         }
-                        push_log(&ui, "[тесты] завершены.");
+
+                        if let Some(summary) = summary {
+                            let mut st = state.lock().unwrap();
+                            apply_ratings(&ui, &mut st, Some(summary));
+                        }
+
+                        if was_manual {
+                            std::thread::sleep(Duration::from_millis(300));
+                            let mut st = state.lock().unwrap();
+                            if let Err(err) = start_selected(&ui, &mut st) {
+                                push_log(
+                                    &ui,
+                                    format!("Не удалось вернуть стратегию после тестов: {err}"),
+                                );
+                                update_status_summary(&ui, &st);
+                            }
+                        }
                     }
                 });
             });
@@ -1305,7 +1667,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 version_at(&state, ui.get_selected_version()).map(|v| v.path.clone())
             };
 
-            push_log(&ui, "=== Диагностика ===");
+            push_diag_output(&ui, "=== Диагностика ===");
             set_busy(&ui, true, "Выполняется диагностика…");
             let ui_weak = ui.as_weak();
             std::thread::spawn(move || {
@@ -1421,7 +1783,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     if let Some(ui) = ui_weak.upgrade() {
                         set_busy(&ui, false, "");
                         for line in lines {
-                            push_log(&ui, line);
+                            push_diag_output(&ui, line);
                         }
                     }
                 });
@@ -1436,6 +1798,210 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_log_text("".into());
             }
+        });
+    }
+
+    // ---- очистка вывода тестов и диагностики ----
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_clear_test_output(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_test_output("".into());
+                ui.set_test_progress(0.0);
+                ui.set_test_progress_text("".into());
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_clear_diag_output(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_diag_output("".into());
+            }
+        });
+    }
+
+    // ---- проверка новой версии zapret ----
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_check_zapret_update(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() {
+                push_log(&ui, "Дождись завершения текущей операции.");
+                return;
+            }
+
+            {
+                let st = state.lock().unwrap();
+                if st.config.root.is_none() {
+                    push_log(&ui, "Сначала выбери папку с zapret в настройках.");
+                    ui.set_zapret_update_status("Сначала выбери папку zapret.".into());
+                    return;
+                }
+            }
+
+            ui.set_zapret_update_status("Проверка последнего релиза на GitHub…".into());
+            set_busy(&ui, true, "Проверка обновлений zapret…");
+            let ui_weak = ui.as_weak();
+            let state = state.clone();
+            std::thread::spawn(move || {
+                let result = updates::latest_release();
+                let installed: Vec<String> = state
+                    .lock()
+                    .unwrap()
+                    .versions
+                    .iter()
+                    .map(|version| version.name.clone())
+                    .collect();
+
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_weak.upgrade() {
+                        set_busy(&ui, false, "");
+                        match result {
+                            Ok(release) => {
+                                let available = !updates::is_installed(&installed, &release.tag);
+                                let status = if available {
+                                    format!(
+                                        "Доступна версия {} ({}).",
+                                        release.tag,
+                                        release.size_label()
+                                    )
+                                } else {
+                                    format!("Установлена последняя версия {}.", release.tag)
+                                };
+                                ui.set_zapret_update_status(status.clone().into());
+                                ui.set_zapret_update_available(available);
+                                ui.set_zapret_update_tag(release.tag.clone().into());
+                                push_log(&ui, format!("GitHub: {status}"));
+                                state.lock().unwrap().latest_release = Some(release);
+                            }
+                            Err(err) => {
+                                let msg = format!("Не удалось проверить обновления: {err}");
+                                ui.set_zapret_update_status(msg.clone().into());
+                                ui.set_zapret_update_available(false);
+                                push_log(&ui, msg);
+                                state.lock().unwrap().latest_release = None;
+                            }
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    // ---- скачивание новой версии zapret ----
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_download_zapret_update(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() {
+                push_log(&ui, "Дождись завершения текущей операции.");
+                return;
+            }
+
+            let (root, release) = {
+                let st = state.lock().unwrap();
+                (st.config.root.clone(), st.latest_release.clone())
+            };
+            let Some(root) = root else {
+                push_log(&ui, "Сначала выбери папку с zapret в настройках.");
+                return;
+            };
+            let Some(release) = release else {
+                push_log(&ui, "Сначала нажми «Проверить» — нужна информация о релизе.");
+                return;
+            };
+            if !ui.get_zapret_update_available() {
+                push_log(&ui, "Новая версия не найдена — скачивать нечего.");
+                return;
+            }
+
+            let answer = rfd::MessageDialog::new()
+                .set_title("Скачать новую версию zapret?")
+                .set_description(format!(
+                    "Будет скачана версия {} ({}).\n\nАрхив распакуется в:\n{}\n\nСуществующие версии не удаляются. Скачивание выполняется на свой страх и риск.",
+                    release.tag,
+                    release.size_label(),
+                    root.display()
+                ))
+                .set_level(rfd::MessageLevel::Warning)
+                .set_buttons(rfd::MessageButtons::YesNo)
+                .show();
+
+            if !matches!(answer, rfd::MessageDialogResult::Yes) {
+                push_log(&ui, "Скачивание новой версии отменено.");
+                return;
+            }
+
+            // Перед установкой новой версии останавливаем ручной запуск,
+            // чтобы не осталось второго подключения на старом бинарнике.
+            {
+                let mut st = state.lock().unwrap();
+                if st.runner.is_running() || st.external_running {
+                    if let Err(err) = stop_selected(&ui, &mut st) {
+                        push_log(&ui, format!("Не удалось остановить стратегию: {err}"));
+                        return;
+                    }
+                    push_log(&ui, "Стратегия остановлена перед установкой новой версии.");
+                }
+            }
+
+            ui.set_zapret_update_status(
+                format!("Скачивание версии {}…", release.tag).into(),
+            );
+            set_busy(&ui, true, "Скачивание и распаковка zapret…");
+            let ui_weak = ui.as_weak();
+            let state = state.clone();
+            let release_for_thread = release.clone();
+            std::thread::spawn(move || {
+                let result = updates::download_and_extract(&release_for_thread, &root);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_weak.upgrade() {
+                        set_busy(&ui, false, "");
+                        match result {
+                            Ok(msg) => {
+                                push_log(&ui, msg.clone());
+                                let mut st = state.lock().unwrap();
+                                reload_versions(&ui, &mut st, false);
+                                let new_index = st
+                                    .versions
+                                    .iter()
+                                    .position(|version| {
+                                        updates::is_installed(
+                                            std::slice::from_ref(&version.name),
+                                            &release.tag,
+                                        )
+                                    })
+                                    .map(|index| index as i32);
+                                if let Some(index) = new_index {
+                                    select_version(&ui, &mut st, index);
+                                } else {
+                                    push_log(
+                                        &ui,
+                                        format!(
+                                            "Архив распакован, но версия {} не найдена при сканировании.",
+                                            release.tag
+                                        ),
+                                    );
+                                }
+                                st.latest_release = None;
+                                st.config.save();
+                                ui.set_zapret_update_available(false);
+                                ui.set_zapret_update_status(
+                                    format!("Версия {} распакована.", release.tag).into(),
+                                );
+                            }
+                            Err(err) => {
+                                let msg = format!("Не удалось скачать версию: {err}");
+                                push_log(&ui, msg.clone());
+                                ui.set_zapret_update_status(msg.into());
+                            }
+                        }
+                    }
+                });
+            });
         });
     }
 

@@ -106,6 +106,15 @@ fn wait_service_deleted() {
 }
 
 pub fn install(version: &VersionInfo, strategy_name: &str) -> Result<String, String> {
+    install_with_start(version, strategy_name, true)
+}
+
+/// Создаёт службу и при необходимости сразу запускает её.
+pub fn install_with_start(
+    version: &VersionInfo,
+    strategy_name: &str,
+    start: bool,
+) -> Result<String, String> {
     let spec = strategy::build_launch_spec(version, strategy_name)?;
     ensure_tcp_timestamps();
 
@@ -137,7 +146,9 @@ pub fn install(version: &VersionInfo, strategy_name: &str) -> Result<String, Str
         &["description", "zapret", "Zapret DPI bypass software"],
     );
 
-    log.push(run_tool("sc.exe", &["start", "zapret"])?);
+    if start {
+        log.push(run_tool("sc.exe", &["start", "zapret"])?);
+    }
 
     let stem = std::path::Path::new(strategy_name)
         .file_stem()
