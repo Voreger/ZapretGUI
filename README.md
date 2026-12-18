@@ -54,6 +54,9 @@ cargo build --release
 - `src/platform` — UAC, трей, автозапуск, единственный экземпляр, DWM-тема.
 - `src/config.rs` — portable-конфиг (JSON).
 - `ui/` — интерфейс Slint: страницы, тема, виджеты.
-- `ZapretGUI/` — старый WPF-проект (legacy, оставлен для истории).
 
-Версия: `0.1.0`.
+Версия хранится в одном месте — в `Cargo.toml`; интерфейс получает её при сборке. Готовые сборки — в разделе [Releases](https://github.com/Voreger/ZapretGUI/releases).
+
+## Участие в разработке
+
+Правила веток, коммитов и pull request'ов — в [CONTRIBUTING.md](CONTRIBUTING.md).

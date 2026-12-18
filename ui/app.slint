@@ -95,7 +95,8 @@ export component AppWindow inherits Window {
     in-out property <bool> zapret-update-available: false;
     in-out property <string> zapret-update-tag: "";
 
-    in-out property <string> app-version: "0.2.0";
+    // Версия подставляется из Cargo.toml (env!("CARGO_PKG_VERSION")) при запуске.
+    in-out property <string> app-version: "";
     in-out property <string> log-text: "";
     in-out property <string> test-output: "";
     in-out property <bool> test-running: false;
@@ -240,7 +241,7 @@ export component AppWindow inherits Window {
                 }
 
                 Text {
-                    text: "v" + root.app-version;
+                    text: root.app-version == "" ? "" : "v" + root.app-version;
                     font-size: 11px;
                     color: Theme.text-muted;
                 }
@@ -1451,7 +1452,7 @@ export component AppWindow inherits Window {
 
                         Card {
                             title: "О приложении";
-                            subtitle: "Zapret GUI v" + root.app-version + " · Rust + Slint";
+                            subtitle: "Zapret GUI" + (root.app-version == "" ? "" : " v" + root.app-version) + " · Rust + Slint";
 
                             HorizontalLayout {
                                 spacing: 8px;
