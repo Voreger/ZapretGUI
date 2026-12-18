@@ -4,6 +4,9 @@
 # Локальный конфиг portable-сборки
 ZapretGUI.config.json
 
+# Временные файлы
+/tmp/
+
 # Visual Studio / редакторы
 .vs/
 .idea/
