@@ -46,14 +46,15 @@ cargo build --release
 
 ## Версии и релизы
 
-Версия хранится в трёх местах и меняется одновременно:
+Версия хранится в одном месте — `Cargo.toml` (`version`):
 
-- `Cargo.toml` — `version`;
-- `ui/app.slint` — `app-version`;
-- `README.md` — строка «Версия: `X.Y.Z`».
+- интерфейс получает её при сборке через `env!("CARGO_PKG_VERSION")`, в `ui/app.slint` номер не дублируется;
+- `Cargo.lock` обновляется автоматически при следующем `cargo check` / сборке;
+- в `README.md` и других файлах номер версии не пишется.
 
 Порядок выпуска:
 
-1. Ветка `feat/...` или `chore/...` с изменением версии и текстом релиза.
-2. PR и мерж в `master`.
-3. Тег `vX.Y.Z` и GitHub Release с собранным `ZapretGUI.exe` (portable, без внешних DLL).
+1. Ветка `chore/bump-X.Y.Z`: изменить `version` в `Cargo.toml` и прогнать `cargo check` (обновит `Cargo.lock`).
+2. Проверки: `cargo fmt --check`, `cargo test`, `cargo build --release`.
+3. PR и мерж в `master`.
+4. Тег `vX.Y.Z` (совпадает с `Cargo.toml`) и GitHub Release с собранным `ZapretGUI.exe` (portable, без внешних DLL).

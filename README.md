@@ -55,7 +55,7 @@ cargo build --release
 - `src/config.rs` — portable-конфиг (JSON).
 - `ui/` — интерфейс Slint: страницы, тема, виджеты.
 
-Версия: `0.2.1`.
+Версия хранится в одном месте — в `Cargo.toml`; интерфейс получает её при сборке. Готовые сборки — в разделе [Releases](https://github.com/Voreger/ZapretGUI/releases).
 
 ## Участие в разработке
 
