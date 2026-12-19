@@ -21,6 +21,8 @@ export component StrategyCard inherits Rectangle {
     background: root.selected
         ? (touch.pressed ? Theme.pressed : Theme.accent-soft)
         : (touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : Theme.card);
+    animate background { duration: 120ms; }
+    animate border-color { duration: 120ms; }
     clip: true;
 
     accessible-role: radio-button;

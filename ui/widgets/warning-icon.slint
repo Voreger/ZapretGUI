@@ -1,0 +1,27 @@
+import { Theme } from "../theme.slint";
+
+// Векторный значок предупреждения в цвете темы вместо текстового символа.
+export component WarningIcon inherits Rectangle {
+    width: 16px;
+    height: 16px;
+
+    accessible-role: none;
+
+    Path {
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 8 1.75 L 14.75 13.75 L 1.25 13.75 Z";
+        stroke: Theme.warning;
+        stroke-width: 1.5px;
+        stroke-line-join: round;
+    }
+
+    Path {
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 8 5.75 L 8 9.25 M 8 11.4 L 8 11.5";
+        stroke: Theme.warning;
+        stroke-width: 1.6px;
+        stroke-line-cap: round;
+    }
+}

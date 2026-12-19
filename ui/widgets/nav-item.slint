@@ -11,6 +11,7 @@ export component NavItem inherits Rectangle {
     background: root.selected
         ? (touch.pressed ? Theme.pressed : Theme.nav-selected)
         : (touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : transparent);
+    animate background { duration: 120ms; }
 
     accessible-role: tab;
     accessible-label: root.text;

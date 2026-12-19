@@ -22,6 +22,8 @@ export component AppButton inherits Rectangle {
         : root.primary ? (touch.pressed ? Theme.accent-pressed : touch.has-hover ? Theme.accent-hover : Theme.accent)
         : root.danger ? (touch.pressed ? Theme.danger-soft : touch.has-hover ? Theme.danger-soft : Theme.card)
         : (touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : Theme.card);
+    animate background { duration: 120ms; }
+    animate border-color { duration: 120ms; }
 
     accessible-role: button;
     accessible-label: root.text;
