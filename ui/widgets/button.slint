@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { FocusRing } from "focus-ring.slint";
 
 export component AppButton inherits Rectangle {
     in property <string> text: "";
@@ -13,14 +14,24 @@ export component AppButton inherits Rectangle {
     border-radius: Theme.radius-small;
     border-width: root.primary ? 0px : 1px;
     border-color: !root.enabled ? Theme.border
-        : root.primary && root.danger ? transparent
-        : root.danger ? Theme.danger-border
-        : Theme.border;
+        : root.primary ? transparent
+        : root.danger ? Theme.danger
+        : Theme.border-strong;
     background: !root.enabled ? Theme.control
-        : root.primary && root.danger ? (touch.has-hover ? (touch.pressed ? Theme.danger-pressed : Theme.danger-hover) : Theme.danger)
-        : root.primary ? (touch.has-hover ? (touch.pressed ? Theme.accent-pressed : Theme.accent-hover) : Theme.accent)
-        : root.danger ? (touch.has-hover ? Theme.danger-soft : Theme.card)
-        : (touch.has-hover ? Theme.hover : Theme.card);
+        : root.primary && root.danger ? (touch.pressed ? Theme.danger-pressed : touch.has-hover ? Theme.danger-hover : Theme.danger)
+        : root.primary ? (touch.pressed ? Theme.accent-pressed : touch.has-hover ? Theme.accent-hover : Theme.accent)
+        : root.danger ? (touch.pressed ? Theme.danger-soft : touch.has-hover ? Theme.danger-soft : Theme.card)
+        : (touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : Theme.card);
+
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+    forward-focus: focus-scope;
 
     HorizontalLayout {
         padding-left: 14px;
@@ -28,7 +39,7 @@ export component AppButton inherits Rectangle {
 
         Text {
             text: root.text;
-            font-size: 14px;
+            font-size: Theme.font-base;
             font-weight: root.primary ? 600 : 400;
             color: !root.enabled ? Theme.text-disabled
                 : root.primary ? Theme.on-accent
@@ -36,6 +47,7 @@ export component AppButton inherits Rectangle {
                 : Theme.text;
             horizontal-alignment: center;
             vertical-alignment: center;
+            accessible-role: none;
         }
     }
 
@@ -45,5 +57,27 @@ export component AppButton inherits Rectangle {
         clicked => {
             root.clicked();
         }
+    }
+
+    focus-scope := FocusScope {
+        x: 0;
+        width: 0; // Не перехватывает клики, только клавиатурный фокус.
+        enabled: root.enabled;
+
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                touch.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if focus-scope.has-focus && root.enabled : FocusRing {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        corner-radius: root.border-radius;
     }
 }

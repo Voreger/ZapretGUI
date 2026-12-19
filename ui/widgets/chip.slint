@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { FocusRing } from "focus-ring.slint";
 
 export component Chip inherits Rectangle {
     in property <string> text: "";
@@ -9,20 +10,37 @@ export component Chip inherits Rectangle {
     min-width: 84px;
     border-radius: 16px;
     border-width: 1px;
-    border-color: root.selected ? Theme.accent : Theme.border;
-    background: root.selected ? Theme.accent-soft : (touch.has-hover ? Theme.hover : Theme.card);
+    border-color: root.selected
+        ? (touch.pressed ? Theme.accent-pressed : Theme.accent)
+        : Theme.border-strong;
+    background: root.selected
+        ? (touch.pressed ? Theme.pressed : Theme.accent-soft)
+        : (touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : Theme.card);
+
+    accessible-role: radio-button;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => {
+        root.clicked();
+    }
+    forward-focus: focus-scope;
 
     HorizontalLayout {
         padding-left: 14px;
         padding-right: 14px;
 
         Text {
-            text: root.text;
-            font-size: 13px;
+            // Галочка дублирует выбор без опоры на цвет.
+            text: root.selected ? "✓ " + root.text : root.text;
+            font-size: Theme.font-sm;
             font-weight: root.selected ? 600 : 400;
-            color: root.selected ? Theme.accent : Theme.text;
+            color: root.selected
+                ? (touch.pressed ? Theme.accent-pressed : Theme.accent)
+                : Theme.text;
             horizontal-alignment: center;
             vertical-alignment: center;
+            accessible-role: none;
         }
     }
 
@@ -31,5 +49,26 @@ export component Chip inherits Rectangle {
         clicked => {
             root.clicked();
         }
+    }
+
+    focus-scope := FocusScope {
+        x: 0;
+        width: 0; // Не перехватывает клики, только клавиатурный фокус.
+
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                touch.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if focus-scope.has-focus : FocusRing {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        corner-radius: root.border-radius;
     }
 }

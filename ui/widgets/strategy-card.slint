@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { FocusRing } from "focus-ring.slint";
 
 export component StrategyCard inherits Rectangle {
     in property <string> name: "";
@@ -14,9 +15,27 @@ export component StrategyCard inherits Rectangle {
     min-height: 76px;
     border-radius: Theme.radius-small;
     border-width: 1px;
-    border-color: root.selected ? Theme.accent-border : Theme.border;
-    background: root.selected ? Theme.accent-soft : (touch.has-hover ? Theme.hover : Theme.card);
+    border-color: root.selected
+        ? (touch.pressed ? Theme.accent-pressed : Theme.accent)
+        : Theme.border-strong;
+    background: root.selected
+        ? (touch.pressed ? Theme.pressed : Theme.accent-soft)
+        : (touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : Theme.card);
     clip: true;
+
+    accessible-role: radio-button;
+    accessible-label: root.name
+        + (root.rating != "" ? ", рейтинг " + root.rating + " из 5" : ", нет результатов тестов")
+        + (root.best ? ", лучшая" : "")
+        + (root.active ? ", активна" : "")
+        + (root.selected ? ", выбрана" : "");
+    accessible-description: "Двойной щелчок запускает стратегию.";
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => {
+        root.select();
+    }
+    forward-focus: focus-scope;
 
     VerticalLayout {
         padding: 12px;
@@ -25,14 +44,26 @@ export component StrategyCard inherits Rectangle {
         HorizontalLayout {
             spacing: 6px;
 
+            if root.selected : Text {
+                text: "✓";
+                font-size: Theme.font-base;
+                font-weight: 700;
+                color: touch.pressed ? Theme.accent-pressed : Theme.accent;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+
             Text {
                 text: root.name;
-                font-size: 14px;
+                font-size: Theme.font-base;
                 font-weight: 600;
-                color: root.selected ? Theme.accent : Theme.text;
+                color: root.selected
+                    ? (touch.pressed ? Theme.accent-pressed : Theme.accent)
+                    : Theme.text;
                 horizontal-stretch: 1;
                 wrap: word-wrap;
                 vertical-alignment: center;
+                accessible-role: none;
             }
 
             if root.best : Rectangle {
@@ -48,19 +79,21 @@ export component StrategyCard inherits Rectangle {
 
                     Text {
                         text: "лучшая";
-                        font-size: 10px;
+                        font-size: Theme.font-xs;
                         font-weight: 600;
                         color: Theme.success;
                         vertical-alignment: center;
+                        accessible-role: none;
                     }
                 }
             }
 
             if root.active : Text {
                 text: "активна";
-                font-size: 11px;
+                font-size: Theme.font-xs;
                 color: Theme.success;
                 vertical-alignment: center;
+                accessible-role: none;
             }
         }
 
@@ -69,24 +102,27 @@ export component StrategyCard inherits Rectangle {
 
             if root.rating != "" : Text {
                 text: root.stars;
-                font-size: 12px;
+                font-size: Theme.font-xs;
                 color: Theme.accent;
                 vertical-alignment: center;
+                accessible-role: none;
             }
 
             if root.rating != "" : Text {
                 text: root.rating + " / 5";
-                font-size: 12px;
+                font-size: Theme.font-xs;
                 font-weight: 600;
                 color: Theme.text;
                 vertical-alignment: center;
+                accessible-role: none;
             }
 
             if root.rating == "" : Text {
                 text: "нет результатов тестов";
-                font-size: 11px;
+                font-size: Theme.font-xs;
                 color: Theme.text-muted;
                 vertical-alignment: center;
+                accessible-role: none;
             }
 
             Rectangle { horizontal-stretch: 1; }
@@ -97,5 +133,26 @@ export component StrategyCard inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.select(); }
         double-clicked => { root.launch(); }
+    }
+
+    focus-scope := FocusScope {
+        x: 0;
+        width: 0; // Не перехватывает клики, только клавиатурный фокус.
+
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                touch.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if focus-scope.has-focus : FocusRing {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        corner-radius: root.border-radius;
     }
 }

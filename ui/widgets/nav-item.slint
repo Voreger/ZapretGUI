@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { FocusRing } from "focus-ring.slint";
 
 export component NavItem inherits Rectangle {
     in property <string> text: "";
@@ -7,7 +8,18 @@ export component NavItem inherits Rectangle {
 
     height: 40px;
     border-radius: Theme.radius-small;
-    background: root.selected ? Theme.nav-selected : (touch.has-hover ? Theme.hover : transparent);
+    background: root.selected
+        ? (touch.pressed ? Theme.pressed : Theme.nav-selected)
+        : (touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : transparent);
+
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => {
+        root.clicked();
+    }
+    forward-focus: focus-scope;
 
     // Акцентная полоска у выбранного пункта.
     Rectangle {
@@ -25,10 +37,13 @@ export component NavItem inherits Rectangle {
 
         Text {
             text: root.text;
-            font-size: 14px;
+            font-size: Theme.font-base;
             font-weight: root.selected ? 600 : 400;
-            color: root.selected ? Theme.accent : Theme.text;
+            color: root.selected
+                ? (touch.pressed ? Theme.accent-pressed : Theme.accent)
+                : Theme.text;
             vertical-alignment: center;
+            accessible-role: none;
         }
     }
 
@@ -37,5 +52,26 @@ export component NavItem inherits Rectangle {
         clicked => {
             root.clicked();
         }
+    }
+
+    focus-scope := FocusScope {
+        x: 0;
+        width: 0; // Не перехватывает клики, только клавиатурный фокус.
+
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                touch.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if focus-scope.has-focus : FocusRing {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        corner-radius: root.border-radius;
     }
 }

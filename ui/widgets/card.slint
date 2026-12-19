@@ -20,15 +20,14 @@ export component Card inherits Rectangle {
 
             if root.title != "" : Text {
                 text: root.title;
-                font-size: 16px;
+                font-size: Theme.font-lg;
                 font-weight: 600;
                 color: Theme.text;
-                wrap: no-wrap;
             }
 
             if root.subtitle != "" : Text {
                 text: root.subtitle;
-                font-size: 13px;
+                font-size: Theme.font-sm;
                 color: Theme.text-muted;
                 wrap: word-wrap;
             }
