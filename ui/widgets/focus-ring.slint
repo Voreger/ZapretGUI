@@ -1,0 +1,20 @@
+import { Theme } from "../theme.slint";
+
+// Двухцветная рамка фокуса в стиле Fluent: видна на светлом, тёмном и акцентном фоне.
+export component FocusRing inherits Rectangle {
+    in property <length> corner-radius: Theme.radius-small;
+
+    border-radius: root.corner-radius;
+    border-width: 2px;
+    border-color: Theme.focus-outer;
+
+    Rectangle {
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        border-radius: max(0px, parent.border-radius - 2px);
+        border-width: 1px;
+        border-color: Theme.focus-inner;
+    }
+}

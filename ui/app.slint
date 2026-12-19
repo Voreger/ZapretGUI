@@ -1,4 +1,4 @@
-import { ScrollView, Spinner, Palette, LineEdit } from "std-widgets.slint";
+import { ScrollView, Spinner, Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 export { Theme }
 import { AppButton } from "widgets/button.slint";
@@ -8,6 +8,8 @@ import { StatusDot } from "widgets/status-dot.slint";
 import { NavItem } from "widgets/nav-item.slint";
 import { Chip } from "widgets/chip.slint";
 import { StrategyCard } from "widgets/strategy-card.slint";
+import { WarningIcon } from "widgets/warning-icon.slint";
+import { AppLineEdit } from "widgets/app-line-edit.slint";
 
 // Карточка стратегии на странице «Стратегии».
 export struct StrategyCardItem {
@@ -29,10 +31,15 @@ export struct PresetItem {
 export component AppWindow inherits Window {
     title: "Zapret GUI";
     icon: @image-url("assets/icon.svg");
-    width: 1080px;
-    height: 740px;
+    preferred-width: 1080px;
+    preferred-height: 740px;
+    min-width: 1000px;
+    min-height: 640px;
     background: Theme.bg;
     default-font-family: "Segoe UI";
+
+    // На широких окнах контент ограничен по ширине (~1000px) и центрируется в области справа от сайдбара.
+    private property <length> content-pad: max(24px, (root.width - 226px - 1048px) / 2 + 24px);
 
     // Стандартные виджеты (скроллбары, спиннер) следуют выбранной теме.
     private property <bool> theme-dark: Theme.dark;
@@ -79,6 +86,7 @@ export component AppWindow inherits Window {
     in-out property <string> service-strategy: "—";
     in-out property <bool> service-running: false;
     in-out property <bool> service-installed: false;
+    in-out property <bool> service-remove-confirm: false;
     in-out property <string> service-note: "";
 
     in-out property <bool> autostart: false;
@@ -98,11 +106,14 @@ export component AppWindow inherits Window {
     // Версия подставляется из Cargo.toml (env!("CARGO_PKG_VERSION")) при запуске.
     in-out property <string> app-version: "";
     in-out property <string> log-text: "";
+    in-out property <bool> log-clear-confirm: false;
     in-out property <string> test-output: "";
     in-out property <bool> test-running: false;
     in-out property <float> test-progress: 0.0;
     in-out property <string> test-progress-text: "";
+    in-out property <bool> test-clear-confirm: false;
     in-out property <string> diag-output: "";
+    in-out property <bool> diag-clear-confirm: false;
 
     // ---- actions ----
     callback launch();
@@ -136,1356 +147,1444 @@ export component AppWindow inherits Window {
     callback set-theme(int);
     callback exit-app();
 
-    HorizontalLayout {
-        spacing: 0px;
+    // Сбрасывает все взведённые инлайн-подтверждения.
+    function reset-confirmations() {
+        root.service-remove-confirm = false;
+        root.log-clear-confirm = false;
+        root.test-clear-confirm = false;
+        root.diag-clear-confirm = false;
+        root.preset-confirm = -1;
+        root.preset-update-confirm = -1;
+    }
 
-        // ================= SIDEBAR =================
-        Rectangle {
-            width: 226px;
-            background: Theme.sidebar;
+    // Есть ли хотя бы одно взведённое инлайн-подтверждение.
+    function has-confirmations() -> bool {
+        return root.service-remove-confirm
+            || root.log-clear-confirm
+            || root.test-clear-confirm
+            || root.diag-clear-confirm
+            || root.preset-confirm >= 0
+            || root.preset-update-confirm >= 0;
+    }
 
-            VerticalLayout {
-                padding: 16px;
-                spacing: 6px;
+    // Переход на другую страницу всегда снимает подтверждения.
+    function go-to(page: int) {
+        root.reset-confirmations();
+        root.navigate(page);
+    }
 
-                HorizontalLayout {
-                    spacing: 10px;
-                    padding-bottom: 10px;
+    // Esc отменяет взведённое подтверждение, не меняя фокус.
+    FocusScope {
+        x: 0;
+        y: 0;
+        // Обработчик только перехватывает Esc от вложенных элементов и не попадает в обход по Tab.
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
 
-                    Image {
-                        source: @image-url("assets/icon.svg");
-                        width: 30px;
-                        height: 30px;
-                    }
-
-                    VerticalLayout {
-                        alignment: center;
-                        spacing: 0px;
-
-                        Text {
-                            text: "Zapret GUI";
-                            font-size: 17px;
-                            font-weight: 700;
-                            color: Theme.text;
-                            vertical-alignment: center;
-                        }
-
-                        Text {
-                            text: "управление обходом DPI";
-                            font-size: 11px;
-                            color: Theme.text-muted;
-                            vertical-alignment: center;
-                        }
-                    }
-                }
-
-                NavItem {
-                    text: "Главная";
-                    selected: root.page == 0;
-                    clicked => { root.navigate(0); }
-                }
-                NavItem {
-                    text: "Стратегии";
-                    selected: root.page == 1;
-                    clicked => { root.navigate(1); }
-                }
-                NavItem {
-                    text: "Пресеты";
-                    selected: root.page == 2;
-                    clicked => { root.navigate(2); }
-                }
-                NavItem {
-                    text: "Обновления";
-                    selected: root.page == 3;
-                    clicked => { root.navigate(3); }
-                }
-                NavItem {
-                    text: "Диагностика";
-                    selected: root.page == 4;
-                    clicked => { root.navigate(4); }
-                }
-                NavItem {
-                    text: "Настройки";
-                    selected: root.page == 5;
-                    clicked => { root.navigate(5); }
-                }
-
-                Rectangle { vertical-stretch: 1; }
-
-                Rectangle {
-                    height: 1px;
-                    background: Theme.border;
-                }
-
-                HorizontalLayout {
-                    spacing: 8px;
-                    padding-top: 6px;
-
-                    VerticalLayout {
-                        alignment: center;
-                        StatusDot {
-                            dot-color: root.running ? Theme.success
-                                : root.service-running ? Theme.warning
-                                : Theme.neutral;
-                        }
-                    }
-
-                    Text {
-                        text: root.running ? "Запущено"
-                            : root.service-running ? "Служба активна"
-                            : "Остановлено";
-                        font-size: 12px;
-                        color: Theme.text-muted;
-                        vertical-alignment: center;
-                    }
-                }
-
-                Text {
-                    text: root.app-version == "" ? "" : "v" + root.app-version;
-                    font-size: 11px;
-                    color: Theme.text-muted;
-                }
+        key-pressed(event) => {
+            if (event.text == Key.Escape && root.has-confirmations()) {
+                root.reset-confirmations();
+                return accept;
             }
+            return reject;
         }
 
-        // ================= CONTENT =================
-        VerticalLayout {
-            spacing: 0px;
+        HorizontalLayout {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
 
-            // -------- header (не прокручивается) --------
-            VerticalLayout {
-                padding-left: 24px;
-                padding-right: 24px;
-                padding-top: 20px;
-                padding-bottom: 14px;
-                spacing: 6px;
+            // ================= SIDEBAR =================
+            Rectangle {
+                width: 226px;
+                background: Theme.sidebar;
 
-                HorizontalLayout {
-                    spacing: 12px;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 6px;
 
-                    VerticalLayout {
-                        spacing: 2px;
-                        horizontal-stretch: 1;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        padding-bottom: 10px;
 
-                        Text {
-                            text: root.page == 0 ? "Главная"
-                                : root.page == 1 ? "Стратегии"
-                                : root.page == 2 ? "Пресеты"
-                                : root.page == 3 ? "Обновления"
-                                : root.page == 4 ? "Диагностика"
-                                : "Настройки";
-                            font-size: 24px;
-                            font-weight: 700;
-                            color: Theme.text;
+                        Image {
+                            source: @image-url("assets/icon.svg");
+                            width: 30px;
+                            height: 30px;
                         }
 
-                        Text {
-                            text: root.page == 0 ? "Текущее состояние, запуск и служба Windows"
-                                : root.page == 1 ? "Версия zapret, карточки стратегий и фильтры"
-                                : root.page == 2 ? "Сохранённые конфигурации zapret"
-                                : root.page == 3 ? "IPSet и новые версии zapret"
-                                : root.page == 4 ? "Тесты стратегий и проверка системы"
-                                : "Пути, тема и поведение приложения";
-                            font-size: 13px;
-                            color: Theme.text-muted;
-                        }
-                    }
+                        VerticalLayout {
+                            alignment: center;
 
-                    VerticalLayout {
-                        alignment: center;
+                            Text {
+                                text: "Zapret GUI";
+                                font-size: Theme.font-xl;
+                                font-weight: 700;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                            }
 
-                        Rectangle {
-                            height: 28px;
-                            min-width: 150px;
-                            max-width: 150px;
-                            border-radius: 14px;
-                            border-width: 1px;
-                            border-color: root.running ? Theme.success-border
-                                : root.service-running ? Theme.warning-border
-                                : Theme.border;
-                            background: root.running ? Theme.success-soft
-                                : root.service-running ? Theme.warning-soft
-                                : Theme.card;
-
-                            HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 12px;
-                                spacing: 6px;
-
-                                Rectangle { horizontal-stretch: 1; }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    StatusDot {
-                                        dot-color: root.running ? Theme.success
-                                            : root.service-running ? Theme.warning
-                                            : Theme.neutral;
-                                    }
-                                }
-
-                                status-label := Text {
-                                    text: root.running ? "Запущено"
-                                        : root.service-running ? "Служба активна"
-                                        : "Остановлено";
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    color: root.running ? Theme.success
-                                        : root.service-running ? Theme.warning
-                                        : Theme.text-muted;
-                                    vertical-alignment: center;
-                                }
-
-                                Rectangle { horizontal-stretch: 1; }
+                            Text {
+                                text: "управление обходом DPI";
+                                font-size: Theme.font-xs;
+                                color: Theme.text-muted;
+                                vertical-alignment: center;
                             }
                         }
                     }
-                }
 
-                if root.busy : HorizontalLayout {
-                    spacing: 8px;
-                    padding-top: 2px;
+                    NavItem {
+                        text: "Главная";
+                        selected: root.page == 0;
+                        clicked => { root.go-to(0); }
+                    }
+                    NavItem {
+                        text: "Стратегии";
+                        selected: root.page == 1;
+                        clicked => { root.go-to(1); }
+                    }
+                    NavItem {
+                        text: "Пресеты";
+                        selected: root.page == 2;
+                        clicked => { root.go-to(2); }
+                    }
+                    NavItem {
+                        text: "Обновления";
+                        selected: root.page == 3;
+                        clicked => { root.go-to(3); }
+                    }
+                    NavItem {
+                        text: "Диагностика";
+                        selected: root.page == 4;
+                        clicked => { root.go-to(4); }
+                    }
+                    NavItem {
+                        text: "Настройки";
+                        selected: root.page == 5;
+                        clicked => { root.go-to(5); }
+                    }
 
-                    Spinner {
-                        width: 16px;
-                        height: 16px;
+                    Rectangle { vertical-stretch: 1; }
+
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.border;
                     }
 
                     Text {
-                        text: root.busy-text;
-                        font-size: 12px;
+                        text: root.app-version == "" ? "" : "v" + root.app-version;
+                        font-size: Theme.font-xs;
                         color: Theme.text-muted;
-                        vertical-alignment: center;
                     }
                 }
             }
 
-            // -------- scrolling page content --------
-            ScrollView {
+            // ================= CONTENT =================
+            VerticalLayout {
+                // -------- header (не прокручивается) --------
                 VerticalLayout {
-                    width: 100%;
-                    padding-left: 24px;
-                    padding-right: 24px;
-                    padding-bottom: 24px;
-                    spacing: 16px;
+                    padding-left: root.content-pad;
+                    padding-right: root.content-pad;
+                    padding-top: 20px;
+                    padding-bottom: 14px;
+                    spacing: 6px;
 
-                    // ================ PAGE: HOME ================
-                    if root.page == 0 : VerticalLayout {
-                        spacing: 16px;
+                    HorizontalLayout {
+                        spacing: 12px;
 
-                        if root.service-running : Rectangle {
-                            background: Theme.warning-soft;
-                            border-radius: Theme.radius-small;
-                            border-width: 1px;
-                            border-color: Theme.warning-border;
+                        VerticalLayout {
+                            spacing: 2px;
+                            horizontal-stretch: 1;
 
-                            HorizontalLayout {
-                                padding: 12px;
-                                spacing: 10px;
-
-                                Text {
-                                    text: "⚠";
-                                    font-size: 16px;
-                                    color: Theme.warning;
-                                    vertical-alignment: center;
-                                }
-
-                                Text {
-                                    text: "Служба zapret запущена. Останови или удали её, чтобы запускать стратегии вручную.";
-                                    font-size: 13px;
-                                    color: Theme.warning;
-                                    vertical-alignment: center;
-                                    horizontal-stretch: 1;
-                                    horizontal-alignment: left;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
-
-                        Card {
-                            title: "Состояние";
-
-                            HorizontalLayout {
-                                spacing: 12px;
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    StatusDot {
-                                        dot-color: root.running ? Theme.success
-                                            : root.service-running ? Theme.warning
-                                            : Theme.neutral;
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    spacing: 2px;
-                                    horizontal-stretch: 1;
-
-                                    Text {
-                                        text: root.status-text;
-                                        font-size: 18px;
-                                        font-weight: 600;
-                                        color: Theme.text;
-                                    }
-
-                                    Text {
-                                        text: root.status-detail;
-                                        font-size: 12px;
-                                        color: Theme.text-muted;
-                                        wrap: word-wrap;
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        text: "Проверить";
-                                        small: true;
-                                        enabled: !root.busy;
-                                        clicked => { root.check-status(); }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        text: root.running ? "Остановить" : "Запустить";
-                                        primary: true;
-                                        danger: root.running;
-                                        enabled: !root.busy && !root.service-running && root.strategy-count > 0;
-                                        clicked => {
-                                            if root.running {
-                                                root.stop();
-                                            } else {
-                                                root.launch();
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Card {
-                            title: "Служба Windows";
-                            subtitle: "Автозапуск стратегии через службу zapret. Служба и ручной запуск несовместимы.";
-
-                            HorizontalLayout {
-                                spacing: 8px;
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    StatusDot {
-                                        dot-color: root.service-running ? Theme.success : Theme.neutral;
-                                    }
-                                }
-
-                                Text {
-                                    text: root.service-status;
-                                    font-size: 16px;
-                                    font-weight: 600;
-                                    color: Theme.text;
-                                    vertical-alignment: center;
-                                    horizontal-stretch: 1;
-                                }
+                            Text {
+                                text: root.page == 0 ? "Главная"
+                                    : root.page == 1 ? "Стратегии"
+                                    : root.page == 2 ? "Пресеты"
+                                    : root.page == 3 ? "Обновления"
+                                    : root.page == 4 ? "Диагностика"
+                                    : "Настройки";
+                                font-size: Theme.font-3xl;
+                                font-weight: 700;
+                                color: Theme.text;
                             }
 
                             Text {
-                                text: "Стратегия службы: " + root.service-strategy;
-                                font-size: 12px;
+                                text: root.page == 0 ? "Текущее состояние, запуск и служба Windows"
+                                    : root.page == 1 ? "Версия zapret, карточки стратегий и фильтры"
+                                    : root.page == 2 ? "Сохранённые конфигурации zapret"
+                                    : root.page == 3 ? "IPSet и новые версии zapret"
+                                    : root.page == 4 ? "Тесты стратегий и проверка системы"
+                                    : "Пути, тема и поведение приложения";
+                                font-size: Theme.font-sm;
                                 color: Theme.text-muted;
-                                wrap: word-wrap;
-                            }
-
-                            HorizontalLayout {
-                                spacing: 8px;
-                                padding-top: 2px;
-
-                                Rectangle { horizontal-stretch: 1; }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        text: root.service-installed ? "Переустановить" : "Установить службу";
-                                        primary: true;
-                                        enabled: !root.busy && !root.running && root.strategy-count > 0;
-                                        clicked => { root.install-service(); }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        text: "Запустить";
-                                        enabled: !root.busy && root.service-installed && !root.service-running && !root.running;
-                                        clicked => { root.start-service(); }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        text: "Остановить";
-                                        enabled: !root.busy && root.service-running;
-                                        clicked => { root.stop-service(); }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        text: "Удалить";
-                                        danger: true;
-                                        enabled: !root.busy && root.service-installed && !root.running;
-                                        clicked => { root.remove-service(); }
-                                    }
-                                }
-                            }
-
-                            if root.service-note != "" : Text {
-                                text: root.service-note;
-                                font-size: 12px;
-                                color: Theme.text-muted;
-                                wrap: word-wrap;
                             }
                         }
 
-                        Card {
-                            title: "Текущая конфигурация";
-                            subtitle: "Версия и стратегия выбираются на странице «Стратегии».";
-
-                            HorizontalLayout {
-                                spacing: 10px;
-
-                                Text {
-                                    text: "Версия";
-                                    width: 110px;
-                                    font-size: 13px;
-                                    color: Theme.text-muted;
-                                    vertical-alignment: center;
-                                }
-
-                                Text {
-                                    text: root.selected-version-name;
-                                    font-size: 13px;
-                                    color: Theme.text;
-                                    horizontal-stretch: 1;
-                                    wrap: word-wrap;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            HorizontalLayout {
-                                spacing: 10px;
-
-                                Text {
-                                    text: "Стратегия";
-                                    width: 110px;
-                                    font-size: 13px;
-                                    color: Theme.text-muted;
-                                    vertical-alignment: center;
-                                }
-
-                                Text {
-                                    text: root.selected-strategy-name;
-                                    font-size: 13px;
-                                    color: Theme.text;
-                                    horizontal-stretch: 1;
-                                    wrap: word-wrap;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            HorizontalLayout {
-                                spacing: 10px;
-
-                                Text {
-                                    text: "Game Filter";
-                                    width: 110px;
-                                    font-size: 13px;
-                                    color: Theme.text-muted;
-                                    vertical-alignment: center;
-                                }
-
-                                Text {
-                                    text: root.game-filter-detail;
-                                    font-size: 13px;
-                                    color: Theme.text;
-                                    horizontal-stretch: 1;
-                                    wrap: word-wrap;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            HorizontalLayout {
-                                spacing: 10px;
-
-                                Text {
-                                    text: "IPSet";
-                                    width: 110px;
-                                    font-size: 13px;
-                                    color: Theme.text-muted;
-                                    vertical-alignment: center;
-                                }
-
-                                Text {
-                                    text: root.ipset-filter-detail;
-                                    font-size: 13px;
-                                    color: Theme.text;
-                                    horizontal-stretch: 1;
-                                    wrap: word-wrap;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            HorizontalLayout {
-                                spacing: 8px;
-
-                                Rectangle { horizontal-stretch: 1; }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        text: "Настроить";
-                                        small: true;
-                                        enabled: !root.busy;
-                                        clicked => { root.navigate(1); }
-                                    }
-                                }
-                            }
-                        }
-
-                        Card {
-                            HorizontalLayout {
-                                spacing: 8px;
-
-                                Text {
-                                    text: "Журнал";
-                                    font-size: 16px;
-                                    font-weight: 600;
-                                    color: Theme.text;
-                                    vertical-alignment: center;
-                                    horizontal-stretch: 1;
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        text: "Очистить";
-                                        small: true;
-                                        enabled: !root.busy;
-                                        clicked => { root.clear-log(); }
-                                    }
-                                }
-                            }
+                        VerticalLayout {
+                            alignment: center;
 
                             Rectangle {
-                                height: 172px;
-                                background: Theme.log-bg;
-                                border-radius: Theme.radius-small;
-
-                                ScrollView {
-                                    content-y: max(0px, self.content-height - self.height);
-
-                                    VerticalLayout {
-                                        padding: 10px;
-
-                                        Text {
-                                            text: root.log-text;
-                                            font-family: "Consolas";
-                                            font-size: 12px;
-                                            color: Theme.log-text;
-                                            wrap: word-wrap;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Rectangle { vertical-stretch: 1; min-height: 0px; }
-                    }
-
-                    // ================ PAGE: STRATEGIES ================
-                    if root.page == 1 : VerticalLayout {
-                        spacing: 16px;
-
-                        Card {
-                            title: "Версия zapret";
-                            subtitle: root.zapret-root;
-
-                            if root.versions.length == 0 : VerticalLayout {
-                                spacing: 10px;
-
-                                Text {
-                                    text: "Версии не найдены. Выбери папку, в которой лежат распакованные версии zapret.";
-                                    font-size: 13px;
-                                    color: Theme.text-muted;
-                                    wrap: word-wrap;
-                                }
-
-                                VerticalLayout {
-                                    alignment: start;
-                                    AppButton {
-                                        text: "Открыть настройки";
-                                        primary: true;
-                                        enabled: !root.busy;
-                                        clicked => { root.navigate(5); }
-                                    }
-                                }
-                            }
-
-                            HorizontalLayout {
-                                spacing: 8px;
-
-                                for v[i] in root.versions : Chip {
-                                    text: v;
-                                    selected: i == root.selected-version;
-                                    clicked => { root.select-version(i); }
-                                }
-
-                                Rectangle { horizontal-stretch: 1; }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        text: "Обновить";
-                                        small: true;
-                                        enabled: !root.busy;
-                                        clicked => { root.refresh(); }
-                                    }
-                                }
-                            }
-                        }
-
-                        Card {
-                            title: "Стратегии";
-                            subtitle: "Выбери карточку, двойной щелчок сразу запускает стратегию. Рейтинг строится по последнему отчёту тестов.";
-
-                            if root.strategy-count == 0 : Text {
-                                text: "Стратегии не найдены. Проверь версию zapret.";
-                                font-size: 13px;
-                                color: Theme.text-muted;
-                            }
-
-                            if root.strategy-count > 0 : HorizontalLayout {
-                                spacing: 10px;
-
-                                VerticalLayout {
-                                    spacing: 8px;
-                                    horizontal-stretch: 1;
-
-                                    for c in root.strategy-column-a : StrategyCard {
-                                        name: c.name;
-                                        rating: c.rating;
-                                        stars: c.stars;
-                                        selected: c.selected;
-                                        best: c.best;
-                                        active: c.selected && root.running;
-                                        select => { root.select-strategy(c.index); }
-                                        launch => {
-                                            root.select-strategy(c.index);
-                                            if !root.running && !root.service-running {
-                                                root.launch();
-                                            }
-                                        }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    spacing: 8px;
-                                    horizontal-stretch: 1;
-
-                                    for c in root.strategy-column-b : StrategyCard {
-                                        name: c.name;
-                                        rating: c.rating;
-                                        stars: c.stars;
-                                        selected: c.selected;
-                                        best: c.best;
-                                        active: c.selected && root.running;
-                                        select => { root.select-strategy(c.index); }
-                                        launch => {
-                                            root.select-strategy(c.index);
-                                            if !root.running && !root.service-running {
-                                                root.launch();
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            Text {
-                                text: root.ratings-note;
-                                font-size: 11px;
-                                color: Theme.text-muted;
-                                wrap: word-wrap;
-                            }
-                        }
-
-                        Card {
-                            title: "Game Filter";
-                            subtitle: "Добавляет игровые диапазоны портов в обход. Хранится в utils\\game_filter.enabled.";
-
-                            HorizontalLayout {
-                                spacing: 12px;
-
-                                VerticalLayout {
-                                    spacing: 3px;
-                                    horizontal-stretch: 1;
-
-                                    Text {
-                                        text: root.game-filter ? "Включён" : "Выключен";
-                                        font-size: 16px;
-                                        font-weight: 600;
-                                        color: root.game-filter ? Theme.success : Theme.text;
-                                    }
-
-                                    Text {
-                                        text: root.game-filter-detail;
-                                        font-size: 12px;
-                                        color: Theme.text-muted;
-                                        wrap: word-wrap;
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    ToggleSwitch {
-                                        checked: root.game-filter;
-                                        enabled: !root.busy;
-                                        toggled(v) => { root.set-game-filter(v); }
-                                    }
-                                }
-                            }
-                        }
-
-                        Card {
-                            title: "IPSet Filter";
-                            subtitle: "Переключает использование списка ipset-all.txt. При выключении список заменяется заглушкой.";
-
-                            HorizontalLayout {
-                                spacing: 12px;
-
-                                VerticalLayout {
-                                    spacing: 3px;
-                                    horizontal-stretch: 1;
-
-                                    Text {
-                                        text: root.ipset-filter ? "Список загружен" : "Список отключён";
-                                        font-size: 16px;
-                                        font-weight: 600;
-                                        color: root.ipset-filter ? Theme.success : Theme.text;
-                                    }
-
-                                    Text {
-                                        text: root.ipset-filter-detail;
-                                        font-size: 12px;
-                                        color: Theme.text-muted;
-                                        wrap: word-wrap;
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    ToggleSwitch {
-                                        checked: root.ipset-filter;
-                                        enabled: !root.busy;
-                                        toggled(v) => { root.set-ipset-filter(v); }
-                                    }
-                                }
-                            }
-                        }
-
-                        if root.filter-note != "" : Rectangle {
-                            background: Theme.accent-soft;
-                            border-radius: Theme.radius-small;
-                            border-width: 1px;
-                            border-color: Theme.accent-border;
-
-                            VerticalLayout {
-                                padding: 12px;
-
-                                Text {
-                                    text: root.filter-note;
-                                    font-size: 12px;
-                                    color: Theme.accent;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
-
-                        Rectangle { vertical-stretch: 1; min-height: 0px; }
-                    }
-
-                    // ================ PAGE: PRESETS ================
-                    if root.page == 2 : VerticalLayout {
-                        spacing: 16px;
-
-                        Card {
-                            title: "Сохранить текущую конфигурацию";
-                            subtitle: "В пресет попадут версия zapret, стратегия, Game Filter и IPSet Filter.";
-
-                            HorizontalLayout {
-                                spacing: 8px;
-
-                                LineEdit {
-                                    text <=> root.preset-name;
-                                    placeholder-text: "Название пресета, например «Игры»";
-                                    enabled: !root.busy;
-                                    horizontal-stretch: 1;
-                                    height: 34px;
-                                    accepted => {
-                                        if root.preset-name != "" && !root.busy {
-                                            root.save-preset(root.preset-name);
-                                        }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        text: "Сохранить пресет";
-                                        primary: true;
-                                        enabled: !root.busy && root.preset-name != "";
-                                        clicked => { root.save-preset(root.preset-name); }
-                                    }
-                                }
-                            }
-                        }
-
-                        Card {
-                            title: "Пресеты";
-                            subtitle: "Щёлкни «Применить», чтобы переключить версию, стратегию и фильтры. Запущенная стратегия перезапустится, служба переустановится автоматически.";
-
-                            if root.presets.length == 0 : Text {
-                                text: "Пока нет пресетов. Настрой zapret и сохрани конфигурацию выше.";
-                                font-size: 13px;
-                                color: Theme.text-muted;
-                            }
-
-                            for p[i] in root.presets : Rectangle {
-                                min-height: 64px;
-                                border-radius: Theme.radius-small;
+                                height: 28px;
+                                min-width: 150px;
+                                max-width: 150px;
+                                border-radius: 14px;
                                 border-width: 1px;
-                                border-color: p.active ? Theme.accent-border : Theme.border;
-                                background: p.active ? Theme.accent-soft : transparent;
+                                border-color: root.running ? Theme.success-border
+                                    : root.service-running ? Theme.warning-border
+                                    : Theme.border;
+                                background: root.running ? Theme.success-soft
+                                    : root.service-running ? Theme.warning-soft
+                                    : Theme.card;
 
                                 HorizontalLayout {
-                                    padding-left: 12px;
+                                    padding-left: 10px;
                                     padding-right: 12px;
-                                    padding-top: 8px;
-                                    padding-bottom: 8px;
-                                    spacing: 10px;
+                                    spacing: 6px;
+
+                                    Rectangle { horizontal-stretch: 1; }
 
                                     VerticalLayout {
                                         alignment: center;
-                                        spacing: 2px;
-                                        horizontal-stretch: 1;
-
-                                        Text {
-                                            text: p.name;
-                                            font-size: 15px;
-                                            font-weight: 600;
-                                            color: Theme.text;
-                                        }
-
-                                        Text {
-                                            text: p.summary;
-                                            font-size: 12px;
-                                            color: Theme.text-muted;
-                                            wrap: word-wrap;
+                                        StatusDot {
+                                            dot-color: root.running ? Theme.success
+                                                : root.service-running ? Theme.warning
+                                                : Theme.neutral;
                                         }
                                     }
 
-                                    if p.active : Text {
-                                        text: "активен";
-                                        font-size: 11px;
+                                    status-label := Text {
+                                        text: root.running ? "Запущено"
+                                            : root.service-running ? "Служба активна"
+                                            : "Остановлено";
+                                        font-size: Theme.font-xs;
                                         font-weight: 600;
-                                        color: Theme.accent;
+                                        color: root.running ? Theme.success
+                                            : root.service-running ? Theme.warning
+                                            : Theme.text-muted;
                                         vertical-alignment: center;
                                     }
 
-                                    VerticalLayout {
-                                        alignment: center;
-                                        AppButton {
-                                            text: "Применить";
-                                            small: true;
-                                            primary: !p.active;
-                                            enabled: !root.busy;
-                                            clicked => {
-                                                root.preset-confirm = -1;
-                                                root.preset-update-confirm = -1;
-                                                root.apply-preset(i);
-                                            }
-                                        }
-                                    }
-
-                                    VerticalLayout {
-                                        alignment: center;
-                                        AppButton {
-                                            text: root.preset-update-confirm == i ? "Перезаписать?" : "Обновить";
-                                            small: true;
-                                            danger: root.preset-update-confirm == i;
-                                            enabled: !root.busy;
-                                            clicked => {
-                                                if root.preset-update-confirm == i {
-                                                    root.update-preset(i);
-                                                    root.preset-update-confirm = -1;
-                                                } else {
-                                                    root.preset-update-confirm = i;
-                                                    root.preset-confirm = -1;
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    VerticalLayout {
-                                        alignment: center;
-                                        AppButton {
-                                            text: root.preset-confirm == i ? "Удалить?" : "Удалить";
-                                            small: true;
-                                            danger: true;
-                                            enabled: !root.busy;
-                                            clicked => {
-                                                if root.preset-confirm == i {
-                                                    root.delete-preset(i);
-                                                    root.preset-confirm = -1;
-                                                } else {
-                                                    root.preset-confirm = i;
-                                                    root.preset-update-confirm = -1;
-                                                }
-                                            }
-                                        }
-                                    }
+                                    Rectangle { horizontal-stretch: 1; }
                                 }
                             }
                         }
-
-                        Rectangle { vertical-stretch: 1; min-height: 0px; }
                     }
 
-                    // ================ PAGE: UPDATES ================
-                    if root.page == 3 : VerticalLayout {
-                        spacing: 16px;
+                    if root.busy : HorizontalLayout {
+                        spacing: 8px;
+                        padding-top: 2px;
 
-                        Card {
-                            title: "IPSet List";
-                            subtitle: "Скачивает актуальный ipset-all.txt с GitHub. Текущий файл сохраняется как ipset-all.txt.backup.";
-
-                            HorizontalLayout {
-                                spacing: 12px;
-
-                                Text {
-                                    text: root.update-status;
-                                    font-size: 12px;
-                                    color: Theme.text-muted;
-                                    vertical-alignment: center;
-                                    horizontal-stretch: 1;
-                                    wrap: word-wrap;
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        text: root.busy ? "Обновление…" : "Обновить IPSet";
-                                        primary: true;
-                                        enabled: !root.busy;
-                                        clicked => { root.update-ipset(); }
-                                    }
-                                }
-                            }
+                        Spinner {
+                            width: 16px;
+                            height: 16px;
                         }
 
-                        Card {
-                            title: "Версия zapret";
-                            subtitle: "Загрузка с github.com/Flowseal/zapret-discord-youtube. Архив распакуется в выбранную папку zapret.";
+                        Text {
+                            text: root.busy-text;
+                            font-size: Theme.font-xs;
+                            color: Theme.text-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
 
-                            HorizontalLayout {
-                                spacing: 12px;
+                // -------- scrolling page content --------
+                ScrollView {
+                    VerticalLayout {
+                        width: 100%;
+                        padding-left: root.content-pad;
+                        padding-right: root.content-pad;
+                        padding-bottom: 24px;
+                        spacing: 16px;
 
-                                VerticalLayout {
-                                    spacing: 3px;
-                                    horizontal-stretch: 1;
+                        // ================ PAGE: HOME ================
+                        if root.page == 0 : VerticalLayout {
+                            spacing: 16px;
 
-                                    Text {
-                                        text: root.zapret-update-status;
-                                        font-size: 13px;
-                                        color: root.zapret-update-available ? Theme.warning : Theme.text;
-                                        wrap: word-wrap;
-                                    }
-
-                                    if root.zapret-update-available : Text {
-                                        text: "Будет скачана версия " + root.zapret-update-tag + ". Установленная версия останется на месте.";
-                                        font-size: 12px;
-                                        color: Theme.text-muted;
-                                        wrap: word-wrap;
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        text: "Проверить";
-                                        small: true;
-                                        enabled: !root.busy;
-                                        clicked => { root.check-zapret-update(); }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        text: "Скачать и установить";
-                                        primary: true;
-                                        enabled: !root.busy && root.zapret-update-available;
-                                        clicked => { root.download-zapret-update(); }
-                                    }
-                                }
-                            }
-
-                            Rectangle {
+                            if root.service-running : Rectangle {
                                 background: Theme.warning-soft;
                                 border-radius: Theme.radius-small;
                                 border-width: 1px;
                                 border-color: Theme.warning-border;
 
                                 HorizontalLayout {
-                                    padding: 10px;
-                                    spacing: 8px;
+                                    padding: 12px;
+                                    spacing: 10px;
 
-                                    Text {
-                                        text: "⚠";
-                                        font-size: 14px;
-                                        color: Theme.warning;
-                                        vertical-alignment: center;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        WarningIcon { }
                                     }
 
                                     Text {
-                                        text: "Скачивание выполняется на свой страх и риск. Перед установкой останови стратегию и службу — файлы распаковываются поверх выбранной папки.";
-                                        font-size: 12px;
+                                        text: "Служба zapret запущена. Останови или удали её, чтобы запускать стратегии вручную.";
+                                        font-size: Theme.font-sm;
                                         color: Theme.warning;
+                                        vertical-alignment: center;
                                         horizontal-stretch: 1;
+                                        horizontal-alignment: left;
                                         wrap: word-wrap;
                                     }
                                 }
                             }
-                        }
 
-                        Rectangle { vertical-stretch: 1; min-height: 0px; }
-                    }
+                            Card {
+                                title: "Состояние";
 
-                    // ================ PAGE: DIAGNOSTICS ================
-                    if root.page == 4 : VerticalLayout {
-                        spacing: 16px;
+                                HorizontalLayout {
+                                    spacing: 12px;
 
-                        Card {
-                            title: "Тесты стратегий";
-                            subtitle: "Официальный utils\\test zapret.ps1. Проверяются все стратегии, отчёт сохраняется в utils\\test results и обновляет рейтинги.";
-
-                            HorizontalLayout {
-                                spacing: 8px;
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        text: root.test-running ? "Тестирование…" : "Запустить тесты";
-                                        primary: true;
-                                        enabled: !root.busy && !root.test-running;
-                                        clicked => { root.run-tests(); }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        StatusDot {
+                                            dot-color: root.running ? Theme.success
+                                                : root.service-running ? Theme.warning
+                                                : Theme.neutral;
+                                        }
                                     }
-                                }
 
-                                Text {
-                                    text: root.test-progress-text;
-                                    font-size: 12px;
-                                    color: Theme.text-muted;
-                                    vertical-alignment: center;
-                                    horizontal-stretch: 1;
-                                    wrap: word-wrap;
-                                }
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        horizontal-stretch: 1;
 
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        text: "Очистить";
-                                        small: true;
-                                        enabled: !root.busy;
-                                        clicked => { root.clear-test-output(); }
+                                        Text {
+                                            text: root.status-text;
+                                            font-size: Theme.font-2xl;
+                                            font-weight: 600;
+                                            color: Theme.text;
+                                        }
+
+                                        Text {
+                                            text: root.status-detail;
+                                            font-size: Theme.font-xs;
+                                            color: Theme.text-muted;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            text: "Проверить";
+                                            small: true;
+                                            enabled: !root.busy;
+                                            clicked => {
+                                                root.reset-confirmations();
+                                                root.check-status();
+                                            }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            text: root.running ? "Остановить" : "Запустить";
+                                            primary: true;
+                                            danger: root.running;
+                                            enabled: !root.busy && !root.service-running && root.strategy-count > 0;
+                                            clicked => {
+                                                root.reset-confirmations();
+                                                if root.running {
+                                                    root.stop();
+                                                } else {
+                                                    root.launch();
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
 
-                            if root.test-running || root.test-progress > 0 : Rectangle {
-                                height: 6px;
-                                border-radius: 3px;
-                                background: Theme.badge;
+                            Card {
+                                title: "Служба Windows";
+                                subtitle: "Автозапуск стратегии через службу zapret. Служба и ручной запуск несовместимы.";
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        StatusDot {
+                                            dot-color: root.service-running ? Theme.success : Theme.neutral;
+                                        }
+                                    }
+
+                                    Text {
+                                        text: root.service-status;
+                                        font-size: Theme.font-lg;
+                                        font-weight: 600;
+                                        color: Theme.text;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+
+                                Text {
+                                    text: "Стратегия службы: " + root.service-strategy;
+                                    font-size: Theme.font-xs;
+                                    color: Theme.text-muted;
+                                    wrap: word-wrap;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    padding-top: 2px;
+
+                                    Rectangle { horizontal-stretch: 1; }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            text: root.service-installed ? "Переустановить" : "Установить службу";
+                                            enabled: !root.busy && !root.running && root.strategy-count > 0;
+                                            clicked => {
+                                                root.reset-confirmations();
+                                                root.install-service();
+                                            }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            text: "Запустить";
+                                            enabled: !root.busy && root.service-installed && !root.service-running && !root.running;
+                                            clicked => {
+                                                root.reset-confirmations();
+                                                root.start-service();
+                                            }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            text: "Остановить";
+                                            enabled: !root.busy && root.service-running;
+                                            clicked => {
+                                                root.reset-confirmations();
+                                                root.stop-service();
+                                            }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            text: root.service-remove-confirm ? "Удалить?" : "Удалить";
+                                            danger: true;
+                                            enabled: !root.busy && root.service-installed && !root.running;
+                                            clicked => {
+                                                if root.service-remove-confirm {
+                                                    root.reset-confirmations();
+                                                    root.remove-service();
+                                                } else {
+                                                    root.reset-confirmations();
+                                                    root.service-remove-confirm = true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if root.service-note != "" : Text {
+                                    text: root.service-note;
+                                    font-size: Theme.font-xs;
+                                    color: Theme.text-muted;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            Card {
+                                title: "Текущая конфигурация";
+                                subtitle: "Версия и стратегия выбираются на странице «Стратегии».";
+
+                                HorizontalLayout {
+                                    spacing: 10px;
+
+                                    Text {
+                                        text: "Версия";
+                                        width: 110px;
+                                        font-size: Theme.font-sm;
+                                        color: Theme.text-muted;
+                                        vertical-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: root.selected-version-name;
+                                        font-size: Theme.font-sm;
+                                        color: Theme.text;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 10px;
+
+                                    Text {
+                                        text: "Стратегия";
+                                        width: 110px;
+                                        font-size: Theme.font-sm;
+                                        color: Theme.text-muted;
+                                        vertical-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: root.selected-strategy-name;
+                                        font-size: Theme.font-sm;
+                                        color: Theme.text;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 10px;
+
+                                    Text {
+                                        text: "Game Filter";
+                                        width: 110px;
+                                        font-size: Theme.font-sm;
+                                        color: Theme.text-muted;
+                                        vertical-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: root.game-filter-detail;
+                                        font-size: Theme.font-sm;
+                                        color: Theme.text;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 10px;
+
+                                    Text {
+                                        text: "IPSet";
+                                        width: 110px;
+                                        font-size: Theme.font-sm;
+                                        color: Theme.text-muted;
+                                        vertical-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: root.ipset-filter-detail;
+                                        font-size: Theme.font-sm;
+                                        color: Theme.text;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+
+                                    Rectangle { horizontal-stretch: 1; }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            text: "Настроить";
+                                            small: true;
+                                            enabled: !root.busy;
+                                            clicked => { root.go-to(1); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Card {
+                                HorizontalLayout {
+                                    spacing: 8px;
+
+                                    Text {
+                                        text: "Журнал";
+                                        font-size: Theme.font-lg;
+                                        font-weight: 600;
+                                        color: Theme.text;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            text: root.log-clear-confirm ? "Очистить?" : "Очистить";
+                                            small: true;
+                                            danger: root.log-clear-confirm;
+                                            enabled: !root.busy;
+                                            clicked => {
+                                                if root.log-clear-confirm {
+                                                    root.reset-confirmations();
+                                                    root.clear-log();
+                                                } else {
+                                                    root.reset-confirmations();
+                                                    root.log-clear-confirm = true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
 
                                 Rectangle {
-                                    height: 6px;
-                                    width: root.test-progress * parent.width;
-                                    border-radius: 3px;
-                                    background: Theme.accent;
+                                    height: 172px;
+                                    background: Theme.log-bg;
+                                    border-radius: Theme.radius-small;
+
+                                    ScrollView {
+                                        content-y: max(0px, self.content-height - self.height);
+
+                                        VerticalLayout {
+                                            padding: 10px;
+
+                                            Text {
+                                                text: root.log-text;
+                                                font-family: "Consolas";
+                                                font-size: Theme.font-xs;
+                                                color: Theme.log-text;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
-                            Rectangle {
-                                height: 250px;
-                                background: Theme.log-bg;
-                                border-radius: Theme.radius-small;
+                            Rectangle { vertical-stretch: 1; min-height: 0px; }
+                        }
 
-                                ScrollView {
-                                    content-y: max(0px, self.content-height - self.height);
+                        // ================ PAGE: STRATEGIES ================
+                        if root.page == 1 : VerticalLayout {
+                            spacing: 16px;
+
+                            Card {
+                                title: "Версия zapret";
+                                subtitle: root.zapret-root;
+
+                                if root.versions.length == 0 : VerticalLayout {
+                                    spacing: 10px;
+
+                                    Text {
+                                        text: "Версии не найдены. Выбери папку, в которой лежат распакованные версии zapret.";
+                                        font-size: Theme.font-sm;
+                                        color: Theme.text-muted;
+                                        wrap: word-wrap;
+                                    }
 
                                     VerticalLayout {
-                                        padding: 10px;
-                                        spacing: 4px;
-
-                                        if root.test-output == "" : Text {
-                                            text: "Здесь появится вывод официального скрипта тестов.";
-                                            font-size: 12px;
-                                            color: Theme.text-muted;
-                                        }
-
-                                        Text {
-                                            text: root.test-output;
-                                            font-family: "Consolas";
-                                            font-size: 12px;
-                                            color: Theme.log-text;
-                                            wrap: word-wrap;
+                                        alignment: start;
+                                        AppButton {
+                                            text: "Открыть настройки";
+                                            primary: true;
+                                            enabled: !root.busy;
+                                            clicked => { root.go-to(5); }
                                         }
                                     }
                                 }
-                            }
-                        }
-
-                        Card {
-                            title: "Диагностика системы";
-                            subtitle: "Проверяет службы, прокси, TCP timestamps, winws, WinDivert и путь к zapret.";
-
-                            HorizontalLayout {
-                                spacing: 8px;
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        text: "Выполнить диагностику";
-                                        enabled: !root.busy;
-                                        clicked => { root.run-diagnostics(); }
-                                    }
-                                }
-
-                                Rectangle { horizontal-stretch: 1; }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        text: "Очистить";
-                                        small: true;
-                                        enabled: !root.busy;
-                                        clicked => { root.clear-diag-output(); }
-                                    }
-                                }
-                            }
-
-                            Rectangle {
-                                height: 210px;
-                                background: Theme.log-bg;
-                                border-radius: Theme.radius-small;
-
-                                ScrollView {
-                                    content-y: max(0px, self.content-height - self.height);
-
-                                    VerticalLayout {
-                                        padding: 10px;
-                                        spacing: 4px;
-
-                                        if root.diag-output == "" : Text {
-                                            text: "Здесь появится результат проверки системы.";
-                                            font-size: 12px;
-                                            color: Theme.text-muted;
-                                        }
-
-                                        Text {
-                                            text: root.diag-output;
-                                            font-family: "Consolas";
-                                            font-size: 12px;
-                                            color: Theme.log-text;
-                                            wrap: word-wrap;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Rectangle { vertical-stretch: 1; min-height: 0px; }
-                    }
-
-                    // ================ PAGE: SETTINGS ================
-                    if root.page == 5 : VerticalLayout {
-                        spacing: 16px;
-
-                        Card {
-                            title: "Папка zapret";
-                            subtitle: root.zapret-root;
-
-                            HorizontalLayout {
-                                spacing: 8px;
-
-                                Rectangle { horizontal-stretch: 1; }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        text: "Открыть папку";
-                                        enabled: !root.busy;
-                                        clicked => { root.open-folder(); }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        text: "Выбрать папку…";
-                                        primary: true;
-                                        enabled: !root.busy;
-                                        clicked => { root.pick-folder(); }
-                                    }
-                                }
-                            }
-                        }
-
-                        Card {
-                            title: "Тема";
-                            subtitle: "Оформление интерфейса. «Системная» следует за настройкой Windows.";
-
-                            HorizontalLayout {
-                                spacing: 8px;
-
-                                Chip {
-                                    text: "Светлая";
-                                    selected: root.theme-mode == 0;
-                                    clicked => { root.set-theme(0); }
-                                }
-
-                                Chip {
-                                    text: "Тёмная";
-                                    selected: root.theme-mode == 1;
-                                    clicked => { root.set-theme(1); }
-                                }
-
-                                Chip {
-                                    text: "Системная";
-                                    selected: root.theme-mode == 2;
-                                    clicked => { root.set-theme(2); }
-                                }
-
-                                Rectangle { horizontal-stretch: 1; }
-                            }
-                        }
-
-                        Card {
-                            title: "Поведение";
-
-                            VerticalLayout {
-                                spacing: 14px;
 
                                 HorizontalLayout {
-                                    spacing: 12px;
+                                    spacing: 8px;
 
-                                    VerticalLayout {
-                                        spacing: 2px;
-                                        horizontal-stretch: 1;
-
-                                        Text {
-                                            text: "Запускать свёрнутым";
-                                            font-size: 14px;
-                                            color: Theme.text;
-                                        }
-
-                                        Text {
-                                            text: "При старте приложение сразу уходит в трей";
-                                            font-size: 12px;
-                                            color: Theme.text-muted;
-                                        }
+                                    for v[i] in root.versions : Chip {
+                                        text: v;
+                                        selected: i == root.selected-version;
+                                        clicked => { root.select-version(i); }
                                     }
+
+                                    Rectangle { horizontal-stretch: 1; }
 
                                     VerticalLayout {
                                         alignment: center;
-                                        ToggleSwitch {
-                                            checked: root.start-minimized;
+                                        AppButton {
+                                            text: "Обновить";
+                                            small: true;
                                             enabled: !root.busy;
-                                            toggled(v) => { root.set-start-minimized(v); }
-                                        }
-                                    }
-                                }
-
-                                Rectangle { height: 1px; background: Theme.border; }
-
-                                HorizontalLayout {
-                                    spacing: 12px;
-
-                                    VerticalLayout {
-                                        spacing: 2px;
-                                        horizontal-stretch: 1;
-
-                                        Text {
-                                            text: "Автозапуск с Windows";
-                                            font-size: 14px;
-                                            color: Theme.text;
-                                        }
-
-                                        Text {
-                                            text: "Трей + автоматический запуск последней стратегии";
-                                            font-size: 12px;
-                                            color: Theme.text-muted;
-                                        }
-                                    }
-
-                                    VerticalLayout {
-                                        alignment: center;
-                                        ToggleSwitch {
-                                            checked: root.autostart;
-                                            enabled: !root.busy;
-                                            toggled(v) => { root.set-autostart(v); }
+                                            clicked => { root.refresh(); }
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        Card {
-                            title: "О приложении";
-                            subtitle: "Zapret GUI" + (root.app-version == "" ? "" : " v" + root.app-version) + " · Rust + Slint";
+                            Card {
+                                title: "Стратегии";
+                                subtitle: "Выбери карточку, двойной щелчок сразу запускает стратегию. Рейтинг строится по последнему отчёту тестов.";
 
-                            HorizontalLayout {
-                                spacing: 8px;
+                                if root.strategy-count == 0 : Text {
+                                    text: "Стратегии не найдены. Проверь версию zapret.";
+                                    font-size: Theme.font-sm;
+                                    color: Theme.text-muted;
+                                }
+
+                                if root.strategy-count > 0 : HorizontalLayout {
+                                    spacing: 10px;
+
+                                    VerticalLayout {
+                                        spacing: 8px;
+                                        horizontal-stretch: 1;
+                                        alignment: start;
+
+                                        for c in root.strategy-column-a : StrategyCard {
+                                            name: c.name;
+                                            rating: c.rating;
+                                            stars: c.stars;
+                                            selected: c.selected;
+                                            best: c.best;
+                                            active: c.selected && root.running;
+                                            select => { root.select-strategy(c.index); }
+                                            launch => {
+                                                root.select-strategy(c.index);
+                                                if !root.running && !root.service-running {
+                                                    root.launch();
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        spacing: 8px;
+                                        horizontal-stretch: 1;
+                                        alignment: start;
+
+                                        for c in root.strategy-column-b : StrategyCard {
+                                            name: c.name;
+                                            rating: c.rating;
+                                            stars: c.stars;
+                                            selected: c.selected;
+                                            best: c.best;
+                                            active: c.selected && root.running;
+                                            select => { root.select-strategy(c.index); }
+                                            launch => {
+                                                root.select-strategy(c.index);
+                                                if !root.running && !root.service-running {
+                                                    root.launch();
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
 
                                 Text {
-                                    text: "Закрытие окна сворачивает приложение в трей. Полный выход — через меню иконки в трее или кнопку ниже.";
-                                    font-size: 12px;
+                                    text: root.ratings-note;
+                                    font-size: Theme.font-xs;
                                     color: Theme.text-muted;
-                                    vertical-alignment: center;
-                                    horizontal-stretch: 1;
                                     wrap: word-wrap;
                                 }
+                            }
 
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        text: "Выход";
-                                        danger: true;
-                                        enabled: !root.busy;
-                                        clicked => { root.exit-app(); }
+                            Card {
+                                title: "Game Filter";
+                                subtitle: "Добавляет игровые диапазоны портов в обход. Хранится в utils\\game_filter.enabled.";
+
+                                HorizontalLayout {
+                                    spacing: 12px;
+
+                                    VerticalLayout {
+                                        spacing: 3px;
+                                        horizontal-stretch: 1;
+
+                                        Text {
+                                            text: root.game-filter ? "Включён" : "Выключен";
+                                            font-size: Theme.font-lg;
+                                            font-weight: 600;
+                                            color: root.game-filter ? Theme.success : Theme.text;
+                                        }
+
+                                        Text {
+                                            text: root.game-filter-detail;
+                                            font-size: Theme.font-xs;
+                                            color: Theme.text-muted;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        ToggleSwitch {
+                                            checked: root.game-filter;
+                                            enabled: !root.busy;
+                                            label: "Game Filter";
+                                            toggled(v) => { root.set-game-filter(v); }
+                                        }
                                     }
                                 }
                             }
+
+                            Card {
+                                title: "IPSet Filter";
+                                subtitle: "Переключает использование списка ipset-all.txt. При выключении список заменяется заглушкой.";
+
+                                HorizontalLayout {
+                                    spacing: 12px;
+
+                                    VerticalLayout {
+                                        spacing: 3px;
+                                        horizontal-stretch: 1;
+
+                                        Text {
+                                            text: root.ipset-filter ? "Список загружен" : "Список отключён";
+                                            font-size: Theme.font-lg;
+                                            font-weight: 600;
+                                            color: root.ipset-filter ? Theme.success : Theme.text;
+                                        }
+
+                                        Text {
+                                            text: root.ipset-filter-detail;
+                                            font-size: Theme.font-xs;
+                                            color: Theme.text-muted;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        ToggleSwitch {
+                                            checked: root.ipset-filter;
+                                            enabled: !root.busy;
+                                            label: "IPSet Filter";
+                                            toggled(v) => { root.set-ipset-filter(v); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.filter-note != "" : Rectangle {
+                                background: Theme.accent-soft;
+                                border-radius: Theme.radius-small;
+                                border-width: 1px;
+                                border-color: Theme.accent-border;
+
+                                VerticalLayout {
+                                    padding: 12px;
+
+                                    Text {
+                                        text: root.filter-note;
+                                        font-size: Theme.font-xs;
+                                        color: Theme.accent;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            Rectangle { vertical-stretch: 1; min-height: 0px; }
                         }
 
-                        Text {
-                            text: "Иконка в трее: двойной щелчок открывает окно, меню — запуск, остановка, пресеты и выход.";
-                            font-size: 12px;
-                            color: Theme.text-muted;
-                            wrap: word-wrap;
+                        // ================ PAGE: PRESETS ================
+                        if root.page == 2 : VerticalLayout {
+                            spacing: 16px;
+
+                            Card {
+                                title: "Сохранить текущую конфигурацию";
+                                subtitle: "В пресет попадут версия zapret, стратегия, Game Filter и IPSet Filter.";
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+
+                                    AppLineEdit {
+                                        text <=> root.preset-name;
+                                        placeholder-text: "Название пресета, например «Игры»";
+                                        enabled: !root.busy;
+                                        horizontal-stretch: 1;
+                                        height: 34px;
+                                        accepted => {
+                                            if root.preset-name != "" && !root.busy {
+                                                root.reset-confirmations();
+                                                root.save-preset(root.preset-name);
+                                            }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            text: "Сохранить пресет";
+                                            primary: true;
+                                            enabled: !root.busy && root.preset-name != "";
+                                            clicked => {
+                                                root.reset-confirmations();
+                                                root.save-preset(root.preset-name);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Card {
+                                title: "Пресеты";
+                                subtitle: "Щёлкни «Применить», чтобы переключить версию, стратегию и фильтры. Запущенная стратегия перезапустится, служба переустановится автоматически.";
+
+                                if root.presets.length == 0 : Text {
+                                    text: "Пока нет пресетов. Настрой zapret и сохрани конфигурацию выше.";
+                                    font-size: Theme.font-sm;
+                                    color: Theme.text-muted;
+                                }
+
+                                if root.presets.length > 0 : VerticalLayout {
+                                    horizontal-stretch: 1;
+
+                                    for p[i] in root.presets : VerticalLayout {
+                                        if i > 0 : Rectangle {
+                                            height: 1px;
+                                            background: Theme.border;
+                                        }
+
+                                        Rectangle {
+                                            min-height: 64px;
+                                            background: p.active ? Theme.accent-soft : transparent;
+
+                                            VerticalLayout {
+                                                padding-left: 12px;
+                                                padding-right: 12px;
+                                                padding-top: 8px;
+                                                padding-bottom: 8px;
+                                                spacing: 4px;
+
+                                                HorizontalLayout {
+                                                    spacing: 8px;
+
+                                                    Text {
+                                                        text: p.name;
+                                                        font-size: Theme.font-md;
+                                                        font-weight: 600;
+                                                        color: Theme.text;
+                                                        vertical-alignment: center;
+                                                        overflow: elide;
+                                                    }
+
+                                                    if p.active : Text {
+                                                        text: "активен";
+                                                        font-size: Theme.font-xs;
+                                                        font-weight: 600;
+                                                        color: Theme.accent;
+                                                        vertical-alignment: center;
+                                                    }
+
+                                                    Rectangle { horizontal-stretch: 1; }
+
+                                                    VerticalLayout {
+                                                        alignment: center;
+                                                        AppButton {
+                                                            text: "Применить";
+                                                            small: true;
+                                                            enabled: !root.busy && !p.active;
+                                                            clicked => {
+                                                                root.reset-confirmations();
+                                                                root.apply-preset(i);
+                                                            }
+                                                        }
+                                                    }
+
+                                                    VerticalLayout {
+                                                        alignment: center;
+                                                        AppButton {
+                                                            text: root.preset-update-confirm == i ? "Перезаписать?" : "Обновить";
+                                                            small: true;
+                                                            danger: root.preset-update-confirm == i;
+                                                            enabled: !root.busy;
+                                                            clicked => {
+                                                                if root.preset-update-confirm == i {
+                                                                    root.reset-confirmations();
+                                                                    root.update-preset(i);
+                                                                } else {
+                                                                    root.reset-confirmations();
+                                                                    root.preset-update-confirm = i;
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    VerticalLayout {
+                                                        alignment: center;
+                                                        AppButton {
+                                                            text: root.preset-confirm == i ? "Удалить?" : "Удалить";
+                                                            small: true;
+                                                            danger: true;
+                                                            enabled: !root.busy;
+                                                            clicked => {
+                                                                if root.preset-confirm == i {
+                                                                    root.reset-confirmations();
+                                                                    root.delete-preset(i);
+                                                                } else {
+                                                                    root.reset-confirmations();
+                                                                    root.preset-confirm = i;
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                Text {
+                                                    text: p.summary;
+                                                    font-size: Theme.font-xs;
+                                                    color: Theme.text-muted;
+                                                    wrap: word-wrap;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle { vertical-stretch: 1; min-height: 0px; }
                         }
 
-                        Rectangle { vertical-stretch: 1; min-height: 0px; }
+                        // ================ PAGE: UPDATES ================
+                        if root.page == 3 : VerticalLayout {
+                            spacing: 16px;
+
+                            Card {
+                                title: "IPSet List";
+                                subtitle: "Скачивает актуальный ipset-all.txt с GitHub. Текущий файл сохраняется как ipset-all.txt.backup.";
+
+                                HorizontalLayout {
+                                    spacing: 12px;
+
+                                    Text {
+                                        text: root.update-status;
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            text: root.busy ? "Обновление…" : "Обновить IPSet";
+                                            // Один primary на экран: пока доступна новая версия zapret, главная кнопка у неё.
+                                            primary: !root.zapret-update-available;
+                                            enabled: !root.busy;
+                                            clicked => { root.update-ipset(); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Card {
+                                title: "Версия zapret";
+                                subtitle: "Загрузка с github.com/Flowseal/zapret-discord-youtube. Архив распакуется в выбранную папку zapret.";
+
+                                HorizontalLayout {
+                                    spacing: 12px;
+
+                                    VerticalLayout {
+                                        spacing: 3px;
+                                        horizontal-stretch: 1;
+
+                                        Text {
+                                            text: root.zapret-update-status;
+                                            font-size: Theme.font-sm;
+                                            color: root.zapret-update-available ? Theme.warning : Theme.text;
+                                            wrap: word-wrap;
+                                        }
+
+                                        if root.zapret-update-available : Text {
+                                            text: "Будет скачана версия " + root.zapret-update-tag + ". Установленная версия останется на месте.";
+                                            font-size: Theme.font-xs;
+                                            color: Theme.text-muted;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            text: "Проверить";
+                                            small: true;
+                                            enabled: !root.busy;
+                                            clicked => { root.check-zapret-update(); }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            text: "Скачать и установить";
+                                            primary: root.zapret-update-available;
+                                            enabled: !root.busy && root.zapret-update-available;
+                                            clicked => { root.download-zapret-update(); }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    background: Theme.warning-soft;
+                                    border-radius: Theme.radius-small;
+                                    border-width: 1px;
+                                    border-color: Theme.warning-border;
+
+                                    HorizontalLayout {
+                                        padding: 10px;
+                                        spacing: 8px;
+
+                                        VerticalLayout {
+                                            alignment: center;
+                                            WarningIcon { }
+                                        }
+
+                                        Text {
+                                            text: "Скачивание выполняется на свой страх и риск. Перед установкой останови стратегию и службу — файлы распаковываются поверх выбранной папки.";
+                                            font-size: Theme.font-xs;
+                                            color: Theme.warning;
+                                            horizontal-stretch: 1;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle { vertical-stretch: 1; min-height: 0px; }
+                        }
+
+                        // ================ PAGE: DIAGNOSTICS ================
+                        if root.page == 4 : VerticalLayout {
+                            spacing: 16px;
+
+                            Card {
+                                title: "Тесты стратегий";
+                                subtitle: "Официальный utils\\test zapret.ps1. Проверяются все стратегии, отчёт сохраняется в utils\\test results и обновляет рейтинги.";
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            text: root.test-running ? "Тестирование…" : "Запустить тесты";
+                                            primary: true;
+                                            enabled: !root.busy && !root.test-running;
+                                            clicked => {
+                                                root.reset-confirmations();
+                                                root.run-tests();
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        text: root.test-progress-text;
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            text: root.test-clear-confirm ? "Очистить?" : "Очистить";
+                                            small: true;
+                                            danger: root.test-clear-confirm;
+                                            enabled: !root.busy;
+                                            clicked => {
+                                                if root.test-clear-confirm {
+                                                    root.reset-confirmations();
+                                                    root.clear-test-output();
+                                                } else {
+                                                    root.reset-confirmations();
+                                                    root.test-clear-confirm = true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if root.test-running || root.test-progress > 0 : Rectangle {
+                                    height: 6px;
+                                    border-radius: 3px;
+                                    background: Theme.badge;
+
+                                    Rectangle {
+                                        height: 6px;
+                                        width: root.test-progress * parent.width;
+                                        border-radius: 3px;
+                                        background: Theme.accent;
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 250px;
+                                    background: Theme.log-bg;
+                                    border-radius: Theme.radius-small;
+
+                                    ScrollView {
+                                        content-y: max(0px, self.content-height - self.height);
+
+                                        VerticalLayout {
+                                            padding: 10px;
+                                            spacing: 4px;
+
+                                            if root.test-output == "" : Text {
+                                                text: "Здесь появится вывод официального скрипта тестов.";
+                                                font-size: Theme.font-xs;
+                                                color: Theme.log-muted;
+                                            }
+
+                                            Text {
+                                                text: root.test-output;
+                                                font-family: "Consolas";
+                                                font-size: Theme.font-xs;
+                                                color: Theme.log-text;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Card {
+                                title: "Диагностика системы";
+                                subtitle: "Проверяет службы, прокси, TCP timestamps, winws, WinDivert и путь к zapret.";
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            text: "Выполнить диагностику";
+                                            enabled: !root.busy;
+                                            clicked => {
+                                                root.reset-confirmations();
+                                                root.run-diagnostics();
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle { horizontal-stretch: 1; }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            text: root.diag-clear-confirm ? "Очистить?" : "Очистить";
+                                            small: true;
+                                            danger: root.diag-clear-confirm;
+                                            enabled: !root.busy;
+                                            clicked => {
+                                                if root.diag-clear-confirm {
+                                                    root.reset-confirmations();
+                                                    root.clear-diag-output();
+                                                } else {
+                                                    root.reset-confirmations();
+                                                    root.diag-clear-confirm = true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 210px;
+                                    background: Theme.log-bg;
+                                    border-radius: Theme.radius-small;
+
+                                    ScrollView {
+                                        content-y: max(0px, self.content-height - self.height);
+
+                                        VerticalLayout {
+                                            padding: 10px;
+                                            spacing: 4px;
+
+                                            if root.diag-output == "" : Text {
+                                                text: "Здесь появится результат проверки системы.";
+                                                font-size: Theme.font-xs;
+                                                color: Theme.log-muted;
+                                            }
+
+                                            Text {
+                                                text: root.diag-output;
+                                                font-family: "Consolas";
+                                                font-size: Theme.font-xs;
+                                                color: Theme.log-text;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle { vertical-stretch: 1; min-height: 0px; }
+                        }
+
+                        // ================ PAGE: SETTINGS ================
+                        if root.page == 5 : VerticalLayout {
+                            spacing: 16px;
+
+                            Card {
+                                title: "Папка zapret";
+                                subtitle: root.zapret-root;
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+
+                                    Rectangle { horizontal-stretch: 1; }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            text: "Открыть папку";
+                                            enabled: !root.busy;
+                                            clicked => { root.open-folder(); }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            text: "Выбрать папку…";
+                                            primary: true;
+                                            enabled: !root.busy;
+                                            clicked => { root.pick-folder(); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Card {
+                                title: "Тема";
+                                subtitle: "Оформление интерфейса. «Системная» следует за настройкой Windows.";
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+
+                                    Chip {
+                                        text: "Светлая";
+                                        selected: root.theme-mode == 0;
+                                        clicked => { root.set-theme(0); }
+                                    }
+
+                                    Chip {
+                                        text: "Тёмная";
+                                        selected: root.theme-mode == 1;
+                                        clicked => { root.set-theme(1); }
+                                    }
+
+                                    Chip {
+                                        text: "Системная";
+                                        selected: root.theme-mode == 2;
+                                        clicked => { root.set-theme(2); }
+                                    }
+
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                            }
+
+                            Card {
+                                title: "Поведение";
+
+                                VerticalLayout {
+                                    spacing: 14px;
+
+                                    HorizontalLayout {
+                                        spacing: 12px;
+
+                                        VerticalLayout {
+                                            spacing: 2px;
+                                            horizontal-stretch: 1;
+
+                                            Text {
+                                                text: "Запускать свёрнутым";
+                                                font-size: Theme.font-base;
+                                                color: Theme.text;
+                                            }
+
+                                            Text {
+                                                text: "При старте приложение сразу уходит в трей";
+                                                font-size: Theme.font-xs;
+                                                color: Theme.text-muted;
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            alignment: center;
+                                            ToggleSwitch {
+                                                checked: root.start-minimized;
+                                                enabled: !root.busy;
+                                                label: "Запускать свёрнутым";
+                                                toggled(v) => { root.set-start-minimized(v); }
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle { height: 1px; background: Theme.border; }
+
+                                    HorizontalLayout {
+                                        spacing: 12px;
+
+                                        VerticalLayout {
+                                            spacing: 2px;
+                                            horizontal-stretch: 1;
+
+                                            Text {
+                                                text: "Автозапуск с Windows";
+                                                font-size: Theme.font-base;
+                                                color: Theme.text;
+                                            }
+
+                                            Text {
+                                                text: "Трей + автоматический запуск последней стратегии";
+                                                font-size: Theme.font-xs;
+                                                color: Theme.text-muted;
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            alignment: center;
+                                            ToggleSwitch {
+                                                checked: root.autostart;
+                                                enabled: !root.busy;
+                                                label: "Автозапуск с Windows";
+                                                toggled(v) => { root.set-autostart(v); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Card {
+                                title: "О приложении";
+                                subtitle: "Zapret GUI" + (root.app-version == "" ? "" : " v" + root.app-version) + " · Rust + Slint";
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+
+                                    Text {
+                                        text: "Закрытие окна сворачивает приложение в трей. Полный выход — через меню иконки в трее или кнопку ниже.";
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            text: "Выход";
+                                            danger: true;
+                                            enabled: !root.busy;
+                                            clicked => { root.exit-app(); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: "Иконка в трее: двойной щелчок открывает окно, меню — запуск, остановка, пресеты и выход.";
+                                font-size: Theme.font-xs;
+                                color: Theme.text-muted;
+                                wrap: word-wrap;
+                            }
+
+                            Rectangle { vertical-stretch: 1; min-height: 0px; }
+                        }
                     }
                 }
             }

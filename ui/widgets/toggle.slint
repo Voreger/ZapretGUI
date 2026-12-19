@@ -1,18 +1,35 @@
 import { Theme } from "../theme.slint";
+import { FocusRing } from "focus-ring.slint";
 
 export component ToggleSwitch inherits Rectangle {
     in property <bool> checked: false;
     in property <bool> enabled: true;
+    in property <string> label: "";
     callback toggled(bool);
 
     width: 44px;
     height: 24px;
     border-radius: 12px;
     border-width: 1px;
-    border-color: root.checked ? transparent : Theme.border-strong;
-    background: !root.enabled ? Theme.border : (root.checked ? Theme.accent : Theme.control-off);
+    border-color: root.checked ? transparent
+        : touch.pressed ? Theme.text-muted
+        : Theme.border-strong;
+    background: !root.enabled ? Theme.border
+        : (root.checked ? (touch.pressed ? Theme.accent-pressed : Theme.accent) : Theme.control-off);
     opacity: root.enabled ? 1.0 : 0.55;
     animate background { duration: 140ms; }
+
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.toggled(!root.checked);
+        }
+    }
+    forward-focus: focus-scope;
 
     Rectangle {
         x: root.checked ? root.width - self.width - 3px : 3px;
@@ -26,11 +43,33 @@ export component ToggleSwitch inherits Rectangle {
         animate x { duration: 140ms; }
     }
 
-    TouchArea {
+    touch := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => {
             root.toggled(!root.checked);
         }
+    }
+
+    focus-scope := FocusScope {
+        x: 0;
+        width: 0; // Не перехватывает клики, только клавиатурный фокус.
+        enabled: root.enabled;
+
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                touch.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if focus-scope.has-focus && root.enabled : FocusRing {
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.height + 6px;
+        corner-radius: root.border-radius + 3px;
     }
 }
