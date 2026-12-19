@@ -29,8 +29,10 @@ export struct PresetItem {
 export component AppWindow inherits Window {
     title: "Zapret GUI";
     icon: @image-url("assets/icon.svg");
-    width: 1080px;
-    height: 740px;
+    preferred-width: 1080px;
+    preferred-height: 740px;
+    min-width: 1000px;
+    min-height: 640px;
     background: Theme.bg;
     default-font-family: "Segoe UI";
 
@@ -79,6 +81,7 @@ export component AppWindow inherits Window {
     in-out property <string> service-strategy: "—";
     in-out property <bool> service-running: false;
     in-out property <bool> service-installed: false;
+    in-out property <bool> service-remove-confirm: false;
     in-out property <string> service-note: "";
 
     in-out property <bool> autostart: false;
@@ -98,11 +101,14 @@ export component AppWindow inherits Window {
     // Версия подставляется из Cargo.toml (env!("CARGO_PKG_VERSION")) при запуске.
     in-out property <string> app-version: "";
     in-out property <string> log-text: "";
+    in-out property <bool> log-clear-confirm: false;
     in-out property <string> test-output: "";
     in-out property <bool> test-running: false;
     in-out property <float> test-progress: 0.0;
     in-out property <string> test-progress-text: "";
+    in-out property <bool> test-clear-confirm: false;
     in-out property <string> diag-output: "";
+    in-out property <bool> diag-clear-confirm: false;
 
     // ---- actions ----
     callback launch();
@@ -136,9 +142,23 @@ export component AppWindow inherits Window {
     callback set-theme(int);
     callback exit-app();
 
-    HorizontalLayout {
-        spacing: 0px;
+    // Сбрасывает все взведённые инлайн-подтверждения.
+    function reset-confirmations() {
+        root.service-remove-confirm = false;
+        root.log-clear-confirm = false;
+        root.test-clear-confirm = false;
+        root.diag-clear-confirm = false;
+        root.preset-confirm = -1;
+        root.preset-update-confirm = -1;
+    }
 
+    // Переход на другую страницу всегда снимает подтверждения.
+    function go-to(page: int) {
+        root.reset-confirmations();
+        root.navigate(page);
+    }
+
+    HorizontalLayout {
         // ================= SIDEBAR =================
         Rectangle {
             width: 226px;
@@ -160,11 +180,10 @@ export component AppWindow inherits Window {
 
                     VerticalLayout {
                         alignment: center;
-                        spacing: 0px;
 
                         Text {
                             text: "Zapret GUI";
-                            font-size: 17px;
+                            font-size: Theme.font-xl;
                             font-weight: 700;
                             color: Theme.text;
                             vertical-alignment: center;
@@ -172,7 +191,7 @@ export component AppWindow inherits Window {
 
                         Text {
                             text: "управление обходом DPI";
-                            font-size: 11px;
+                            font-size: Theme.font-xs;
                             color: Theme.text-muted;
                             vertical-alignment: center;
                         }
@@ -182,32 +201,32 @@ export component AppWindow inherits Window {
                 NavItem {
                     text: "Главная";
                     selected: root.page == 0;
-                    clicked => { root.navigate(0); }
+                    clicked => { root.go-to(0); }
                 }
                 NavItem {
                     text: "Стратегии";
                     selected: root.page == 1;
-                    clicked => { root.navigate(1); }
+                    clicked => { root.go-to(1); }
                 }
                 NavItem {
                     text: "Пресеты";
                     selected: root.page == 2;
-                    clicked => { root.navigate(2); }
+                    clicked => { root.go-to(2); }
                 }
                 NavItem {
                     text: "Обновления";
                     selected: root.page == 3;
-                    clicked => { root.navigate(3); }
+                    clicked => { root.go-to(3); }
                 }
                 NavItem {
                     text: "Диагностика";
                     selected: root.page == 4;
-                    clicked => { root.navigate(4); }
+                    clicked => { root.go-to(4); }
                 }
                 NavItem {
                     text: "Настройки";
                     selected: root.page == 5;
-                    clicked => { root.navigate(5); }
+                    clicked => { root.go-to(5); }
                 }
 
                 Rectangle { vertical-stretch: 1; }
@@ -217,32 +236,9 @@ export component AppWindow inherits Window {
                     background: Theme.border;
                 }
 
-                HorizontalLayout {
-                    spacing: 8px;
-                    padding-top: 6px;
-
-                    VerticalLayout {
-                        alignment: center;
-                        StatusDot {
-                            dot-color: root.running ? Theme.success
-                                : root.service-running ? Theme.warning
-                                : Theme.neutral;
-                        }
-                    }
-
-                    Text {
-                        text: root.running ? "Запущено"
-                            : root.service-running ? "Служба активна"
-                            : "Остановлено";
-                        font-size: 12px;
-                        color: Theme.text-muted;
-                        vertical-alignment: center;
-                    }
-                }
-
                 Text {
                     text: root.app-version == "" ? "" : "v" + root.app-version;
-                    font-size: 11px;
+                    font-size: Theme.font-xs;
                     color: Theme.text-muted;
                 }
             }
@@ -250,8 +246,6 @@ export component AppWindow inherits Window {
 
         // ================= CONTENT =================
         VerticalLayout {
-            spacing: 0px;
-
             // -------- header (не прокручивается) --------
             VerticalLayout {
                 padding-left: 24px;
@@ -274,7 +268,7 @@ export component AppWindow inherits Window {
                                 : root.page == 3 ? "Обновления"
                                 : root.page == 4 ? "Диагностика"
                                 : "Настройки";
-                            font-size: 24px;
+                            font-size: Theme.font-3xl;
                             font-weight: 700;
                             color: Theme.text;
                         }
@@ -286,7 +280,7 @@ export component AppWindow inherits Window {
                                 : root.page == 3 ? "IPSet и новые версии zapret"
                                 : root.page == 4 ? "Тесты стратегий и проверка системы"
                                 : "Пути, тема и поведение приложения";
-                            font-size: 13px;
+                            font-size: Theme.font-sm;
                             color: Theme.text-muted;
                         }
                     }
@@ -327,7 +321,7 @@ export component AppWindow inherits Window {
                                     text: root.running ? "Запущено"
                                         : root.service-running ? "Служба активна"
                                         : "Остановлено";
-                                    font-size: 12px;
+                                    font-size: Theme.font-xs;
                                     font-weight: 600;
                                     color: root.running ? Theme.success
                                         : root.service-running ? Theme.warning
@@ -352,7 +346,7 @@ export component AppWindow inherits Window {
 
                     Text {
                         text: root.busy-text;
-                        font-size: 12px;
+                        font-size: Theme.font-xs;
                         color: Theme.text-muted;
                         vertical-alignment: center;
                     }
@@ -384,14 +378,14 @@ export component AppWindow inherits Window {
 
                                 Text {
                                     text: "⚠";
-                                    font-size: 16px;
+                                    font-size: Theme.font-lg;
                                     color: Theme.warning;
                                     vertical-alignment: center;
                                 }
 
                                 Text {
                                     text: "Служба zapret запущена. Останови или удали её, чтобы запускать стратегии вручную.";
-                                    font-size: 13px;
+                                    font-size: Theme.font-sm;
                                     color: Theme.warning;
                                     vertical-alignment: center;
                                     horizontal-stretch: 1;
@@ -422,14 +416,14 @@ export component AppWindow inherits Window {
 
                                     Text {
                                         text: root.status-text;
-                                        font-size: 18px;
+                                        font-size: Theme.font-2xl;
                                         font-weight: 600;
                                         color: Theme.text;
                                     }
 
                                     Text {
                                         text: root.status-detail;
-                                        font-size: 12px;
+                                        font-size: Theme.font-xs;
                                         color: Theme.text-muted;
                                         wrap: word-wrap;
                                     }
@@ -441,7 +435,10 @@ export component AppWindow inherits Window {
                                         text: "Проверить";
                                         small: true;
                                         enabled: !root.busy;
-                                        clicked => { root.check-status(); }
+                                        clicked => {
+                                            root.reset-confirmations();
+                                            root.check-status();
+                                        }
                                     }
                                 }
 
@@ -453,6 +450,7 @@ export component AppWindow inherits Window {
                                         danger: root.running;
                                         enabled: !root.busy && !root.service-running && root.strategy-count > 0;
                                         clicked => {
+                                            root.reset-confirmations();
                                             if root.running {
                                                 root.stop();
                                             } else {
@@ -480,7 +478,7 @@ export component AppWindow inherits Window {
 
                                 Text {
                                     text: root.service-status;
-                                    font-size: 16px;
+                                    font-size: Theme.font-lg;
                                     font-weight: 600;
                                     color: Theme.text;
                                     vertical-alignment: center;
@@ -490,7 +488,7 @@ export component AppWindow inherits Window {
 
                             Text {
                                 text: "Стратегия службы: " + root.service-strategy;
-                                font-size: 12px;
+                                font-size: Theme.font-xs;
                                 color: Theme.text-muted;
                                 wrap: word-wrap;
                             }
@@ -507,7 +505,10 @@ export component AppWindow inherits Window {
                                         text: root.service-installed ? "Переустановить" : "Установить службу";
                                         primary: true;
                                         enabled: !root.busy && !root.running && root.strategy-count > 0;
-                                        clicked => { root.install-service(); }
+                                        clicked => {
+                                            root.reset-confirmations();
+                                            root.install-service();
+                                        }
                                     }
                                 }
 
@@ -516,7 +517,10 @@ export component AppWindow inherits Window {
                                     AppButton {
                                         text: "Запустить";
                                         enabled: !root.busy && root.service-installed && !root.service-running && !root.running;
-                                        clicked => { root.start-service(); }
+                                        clicked => {
+                                            root.reset-confirmations();
+                                            root.start-service();
+                                        }
                                     }
                                 }
 
@@ -525,24 +529,35 @@ export component AppWindow inherits Window {
                                     AppButton {
                                         text: "Остановить";
                                         enabled: !root.busy && root.service-running;
-                                        clicked => { root.stop-service(); }
+                                        clicked => {
+                                            root.reset-confirmations();
+                                            root.stop-service();
+                                        }
                                     }
                                 }
 
                                 VerticalLayout {
                                     alignment: center;
                                     AppButton {
-                                        text: "Удалить";
+                                        text: root.service-remove-confirm ? "Удалить?" : "Удалить";
                                         danger: true;
                                         enabled: !root.busy && root.service-installed && !root.running;
-                                        clicked => { root.remove-service(); }
+                                        clicked => {
+                                            if root.service-remove-confirm {
+                                                root.reset-confirmations();
+                                                root.remove-service();
+                                            } else {
+                                                root.reset-confirmations();
+                                                root.service-remove-confirm = true;
+                                            }
+                                        }
                                     }
                                 }
                             }
 
                             if root.service-note != "" : Text {
                                 text: root.service-note;
-                                font-size: 12px;
+                                font-size: Theme.font-xs;
                                 color: Theme.text-muted;
                                 wrap: word-wrap;
                             }
@@ -558,14 +573,14 @@ export component AppWindow inherits Window {
                                 Text {
                                     text: "Версия";
                                     width: 110px;
-                                    font-size: 13px;
+                                    font-size: Theme.font-sm;
                                     color: Theme.text-muted;
                                     vertical-alignment: center;
                                 }
 
                                 Text {
                                     text: root.selected-version-name;
-                                    font-size: 13px;
+                                    font-size: Theme.font-sm;
                                     color: Theme.text;
                                     horizontal-stretch: 1;
                                     wrap: word-wrap;
@@ -579,14 +594,14 @@ export component AppWindow inherits Window {
                                 Text {
                                     text: "Стратегия";
                                     width: 110px;
-                                    font-size: 13px;
+                                    font-size: Theme.font-sm;
                                     color: Theme.text-muted;
                                     vertical-alignment: center;
                                 }
 
                                 Text {
                                     text: root.selected-strategy-name;
-                                    font-size: 13px;
+                                    font-size: Theme.font-sm;
                                     color: Theme.text;
                                     horizontal-stretch: 1;
                                     wrap: word-wrap;
@@ -600,14 +615,14 @@ export component AppWindow inherits Window {
                                 Text {
                                     text: "Game Filter";
                                     width: 110px;
-                                    font-size: 13px;
+                                    font-size: Theme.font-sm;
                                     color: Theme.text-muted;
                                     vertical-alignment: center;
                                 }
 
                                 Text {
                                     text: root.game-filter-detail;
-                                    font-size: 13px;
+                                    font-size: Theme.font-sm;
                                     color: Theme.text;
                                     horizontal-stretch: 1;
                                     wrap: word-wrap;
@@ -621,14 +636,14 @@ export component AppWindow inherits Window {
                                 Text {
                                     text: "IPSet";
                                     width: 110px;
-                                    font-size: 13px;
+                                    font-size: Theme.font-sm;
                                     color: Theme.text-muted;
                                     vertical-alignment: center;
                                 }
 
                                 Text {
                                     text: root.ipset-filter-detail;
-                                    font-size: 13px;
+                                    font-size: Theme.font-sm;
                                     color: Theme.text;
                                     horizontal-stretch: 1;
                                     wrap: word-wrap;
@@ -647,7 +662,7 @@ export component AppWindow inherits Window {
                                         text: "Настроить";
                                         small: true;
                                         enabled: !root.busy;
-                                        clicked => { root.navigate(1); }
+                                        clicked => { root.go-to(1); }
                                     }
                                 }
                             }
@@ -659,7 +674,7 @@ export component AppWindow inherits Window {
 
                                 Text {
                                     text: "Журнал";
-                                    font-size: 16px;
+                                    font-size: Theme.font-lg;
                                     font-weight: 600;
                                     color: Theme.text;
                                     vertical-alignment: center;
@@ -669,10 +684,19 @@ export component AppWindow inherits Window {
                                 VerticalLayout {
                                     alignment: center;
                                     AppButton {
-                                        text: "Очистить";
+                                        text: root.log-clear-confirm ? "Очистить?" : "Очистить";
                                         small: true;
+                                        danger: root.log-clear-confirm;
                                         enabled: !root.busy;
-                                        clicked => { root.clear-log(); }
+                                        clicked => {
+                                            if root.log-clear-confirm {
+                                                root.reset-confirmations();
+                                                root.clear-log();
+                                            } else {
+                                                root.reset-confirmations();
+                                                root.log-clear-confirm = true;
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -691,7 +715,7 @@ export component AppWindow inherits Window {
                                         Text {
                                             text: root.log-text;
                                             font-family: "Consolas";
-                                            font-size: 12px;
+                                            font-size: Theme.font-xs;
                                             color: Theme.log-text;
                                             wrap: word-wrap;
                                         }
@@ -716,7 +740,7 @@ export component AppWindow inherits Window {
 
                                 Text {
                                     text: "Версии не найдены. Выбери папку, в которой лежат распакованные версии zapret.";
-                                    font-size: 13px;
+                                    font-size: Theme.font-sm;
                                     color: Theme.text-muted;
                                     wrap: word-wrap;
                                 }
@@ -727,7 +751,7 @@ export component AppWindow inherits Window {
                                         text: "Открыть настройки";
                                         primary: true;
                                         enabled: !root.busy;
-                                        clicked => { root.navigate(5); }
+                                        clicked => { root.go-to(5); }
                                     }
                                 }
                             }
@@ -761,7 +785,7 @@ export component AppWindow inherits Window {
 
                             if root.strategy-count == 0 : Text {
                                 text: "Стратегии не найдены. Проверь версию zapret.";
-                                font-size: 13px;
+                                font-size: Theme.font-sm;
                                 color: Theme.text-muted;
                             }
 
@@ -771,6 +795,7 @@ export component AppWindow inherits Window {
                                 VerticalLayout {
                                     spacing: 8px;
                                     horizontal-stretch: 1;
+                                    alignment: start;
 
                                     for c in root.strategy-column-a : StrategyCard {
                                         name: c.name;
@@ -792,6 +817,7 @@ export component AppWindow inherits Window {
                                 VerticalLayout {
                                     spacing: 8px;
                                     horizontal-stretch: 1;
+                                    alignment: start;
 
                                     for c in root.strategy-column-b : StrategyCard {
                                         name: c.name;
@@ -813,7 +839,7 @@ export component AppWindow inherits Window {
 
                             Text {
                                 text: root.ratings-note;
-                                font-size: 11px;
+                                font-size: Theme.font-xs;
                                 color: Theme.text-muted;
                                 wrap: word-wrap;
                             }
@@ -832,14 +858,14 @@ export component AppWindow inherits Window {
 
                                     Text {
                                         text: root.game-filter ? "Включён" : "Выключен";
-                                        font-size: 16px;
+                                        font-size: Theme.font-lg;
                                         font-weight: 600;
                                         color: root.game-filter ? Theme.success : Theme.text;
                                     }
 
                                     Text {
                                         text: root.game-filter-detail;
-                                        font-size: 12px;
+                                        font-size: Theme.font-xs;
                                         color: Theme.text-muted;
                                         wrap: word-wrap;
                                     }
@@ -850,6 +876,7 @@ export component AppWindow inherits Window {
                                     ToggleSwitch {
                                         checked: root.game-filter;
                                         enabled: !root.busy;
+                                        label: "Game Filter";
                                         toggled(v) => { root.set-game-filter(v); }
                                     }
                                 }
@@ -869,14 +896,14 @@ export component AppWindow inherits Window {
 
                                     Text {
                                         text: root.ipset-filter ? "Список загружен" : "Список отключён";
-                                        font-size: 16px;
+                                        font-size: Theme.font-lg;
                                         font-weight: 600;
                                         color: root.ipset-filter ? Theme.success : Theme.text;
                                     }
 
                                     Text {
                                         text: root.ipset-filter-detail;
-                                        font-size: 12px;
+                                        font-size: Theme.font-xs;
                                         color: Theme.text-muted;
                                         wrap: word-wrap;
                                     }
@@ -887,6 +914,7 @@ export component AppWindow inherits Window {
                                     ToggleSwitch {
                                         checked: root.ipset-filter;
                                         enabled: !root.busy;
+                                        label: "IPSet Filter";
                                         toggled(v) => { root.set-ipset-filter(v); }
                                     }
                                 }
@@ -904,7 +932,7 @@ export component AppWindow inherits Window {
 
                                 Text {
                                     text: root.filter-note;
-                                    font-size: 12px;
+                                    font-size: Theme.font-xs;
                                     color: Theme.accent;
                                     wrap: word-wrap;
                                 }
@@ -933,6 +961,7 @@ export component AppWindow inherits Window {
                                     height: 34px;
                                     accepted => {
                                         if root.preset-name != "" && !root.busy {
+                                            root.reset-confirmations();
                                             root.save-preset(root.preset-name);
                                         }
                                     }
@@ -944,7 +973,10 @@ export component AppWindow inherits Window {
                                         text: "Сохранить пресет";
                                         primary: true;
                                         enabled: !root.busy && root.preset-name != "";
-                                        clicked => { root.save-preset(root.preset-name); }
+                                        clicked => {
+                                            root.reset-confirmations();
+                                            root.save-preset(root.preset-name);
+                                        }
                                     }
                                 }
                             }
@@ -956,101 +988,109 @@ export component AppWindow inherits Window {
 
                             if root.presets.length == 0 : Text {
                                 text: "Пока нет пресетов. Настрой zapret и сохрани конфигурацию выше.";
-                                font-size: 13px;
+                                font-size: Theme.font-sm;
                                 color: Theme.text-muted;
                             }
 
-                            for p[i] in root.presets : Rectangle {
-                                min-height: 64px;
-                                border-radius: Theme.radius-small;
-                                border-width: 1px;
-                                border-color: p.active ? Theme.accent-border : Theme.border;
-                                background: p.active ? Theme.accent-soft : transparent;
+                            if root.presets.length > 0 : VerticalLayout {
+                                horizontal-stretch: 1;
 
-                                HorizontalLayout {
-                                    padding-left: 12px;
-                                    padding-right: 12px;
-                                    padding-top: 8px;
-                                    padding-bottom: 8px;
-                                    spacing: 10px;
-
-                                    VerticalLayout {
-                                        alignment: center;
-                                        spacing: 2px;
-                                        horizontal-stretch: 1;
-
-                                        Text {
-                                            text: p.name;
-                                            font-size: 15px;
-                                            font-weight: 600;
-                                            color: Theme.text;
-                                        }
-
-                                        Text {
-                                            text: p.summary;
-                                            font-size: 12px;
-                                            color: Theme.text-muted;
-                                            wrap: word-wrap;
-                                        }
+                                for p[i] in root.presets : VerticalLayout {
+                                    if i > 0 : Rectangle {
+                                        height: 1px;
+                                        background: Theme.border;
                                     }
 
-                                    if p.active : Text {
-                                        text: "активен";
-                                        font-size: 11px;
-                                        font-weight: 600;
-                                        color: Theme.accent;
-                                        vertical-alignment: center;
-                                    }
+                                    Rectangle {
+                                        min-height: 64px;
+                                        background: p.active ? Theme.accent-soft : transparent;
 
-                                    VerticalLayout {
-                                        alignment: center;
-                                        AppButton {
-                                            text: "Применить";
-                                            small: true;
-                                            primary: !p.active;
-                                            enabled: !root.busy;
-                                            clicked => {
-                                                root.preset-confirm = -1;
-                                                root.preset-update-confirm = -1;
-                                                root.apply-preset(i);
-                                            }
-                                        }
-                                    }
+                                        VerticalLayout {
+                                            padding-left: 12px;
+                                            padding-right: 12px;
+                                            padding-top: 8px;
+                                            padding-bottom: 8px;
+                                            spacing: 4px;
 
-                                    VerticalLayout {
-                                        alignment: center;
-                                        AppButton {
-                                            text: root.preset-update-confirm == i ? "Перезаписать?" : "Обновить";
-                                            small: true;
-                                            danger: root.preset-update-confirm == i;
-                                            enabled: !root.busy;
-                                            clicked => {
-                                                if root.preset-update-confirm == i {
-                                                    root.update-preset(i);
-                                                    root.preset-update-confirm = -1;
-                                                } else {
-                                                    root.preset-update-confirm = i;
-                                                    root.preset-confirm = -1;
+                                            HorizontalLayout {
+                                                spacing: 8px;
+
+                                                Text {
+                                                    text: p.name;
+                                                    font-size: Theme.font-md;
+                                                    font-weight: 600;
+                                                    color: Theme.text;
+                                                    vertical-alignment: center;
+                                                }
+
+                                                if p.active : Text {
+                                                    text: "активен";
+                                                    font-size: Theme.font-xs;
+                                                    font-weight: 600;
+                                                    color: Theme.accent;
+                                                    vertical-alignment: center;
+                                                }
+
+                                                Rectangle { horizontal-stretch: 1; }
+
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    AppButton {
+                                                        text: "Применить";
+                                                        small: true;
+                                                        primary: !p.active;
+                                                        enabled: !root.busy;
+                                                        clicked => {
+                                                            root.reset-confirmations();
+                                                            root.apply-preset(i);
+                                                        }
+                                                    }
+                                                }
+
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    AppButton {
+                                                        text: root.preset-update-confirm == i ? "Перезаписать?" : "Обновить";
+                                                        small: true;
+                                                        danger: root.preset-update-confirm == i;
+                                                        enabled: !root.busy;
+                                                        clicked => {
+                                                            if root.preset-update-confirm == i {
+                                                                root.reset-confirmations();
+                                                                root.update-preset(i);
+                                                            } else {
+                                                                root.reset-confirmations();
+                                                                root.preset-update-confirm = i;
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    AppButton {
+                                                        text: root.preset-confirm == i ? "Удалить?" : "Удалить";
+                                                        small: true;
+                                                        danger: true;
+                                                        enabled: !root.busy;
+                                                        clicked => {
+                                                            if root.preset-confirm == i {
+                                                                root.reset-confirmations();
+                                                                root.delete-preset(i);
+                                                            } else {
+                                                                root.reset-confirmations();
+                                                                root.preset-confirm = i;
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
-                                        }
-                                    }
 
-                                    VerticalLayout {
-                                        alignment: center;
-                                        AppButton {
-                                            text: root.preset-confirm == i ? "Удалить?" : "Удалить";
-                                            small: true;
-                                            danger: true;
-                                            enabled: !root.busy;
-                                            clicked => {
-                                                if root.preset-confirm == i {
-                                                    root.delete-preset(i);
-                                                    root.preset-confirm = -1;
-                                                } else {
-                                                    root.preset-confirm = i;
-                                                    root.preset-update-confirm = -1;
-                                                }
+                                            Text {
+                                                text: p.summary;
+                                                font-size: Theme.font-xs;
+                                                color: Theme.text-muted;
+                                                wrap: word-wrap;
                                             }
                                         }
                                     }
@@ -1074,7 +1114,7 @@ export component AppWindow inherits Window {
 
                                 Text {
                                     text: root.update-status;
-                                    font-size: 12px;
+                                    font-size: Theme.font-xs;
                                     color: Theme.text-muted;
                                     vertical-alignment: center;
                                     horizontal-stretch: 1;
@@ -1106,14 +1146,14 @@ export component AppWindow inherits Window {
 
                                     Text {
                                         text: root.zapret-update-status;
-                                        font-size: 13px;
+                                        font-size: Theme.font-sm;
                                         color: root.zapret-update-available ? Theme.warning : Theme.text;
                                         wrap: word-wrap;
                                     }
 
                                     if root.zapret-update-available : Text {
                                         text: "Будет скачана версия " + root.zapret-update-tag + ". Установленная версия останется на месте.";
-                                        font-size: 12px;
+                                        font-size: Theme.font-xs;
                                         color: Theme.text-muted;
                                         wrap: word-wrap;
                                     }
@@ -1152,14 +1192,14 @@ export component AppWindow inherits Window {
 
                                     Text {
                                         text: "⚠";
-                                        font-size: 14px;
+                                        font-size: Theme.font-base;
                                         color: Theme.warning;
                                         vertical-alignment: center;
                                     }
 
                                     Text {
                                         text: "Скачивание выполняется на свой страх и риск. Перед установкой останови стратегию и службу — файлы распаковываются поверх выбранной папки.";
-                                        font-size: 12px;
+                                        font-size: Theme.font-xs;
                                         color: Theme.warning;
                                         horizontal-stretch: 1;
                                         wrap: word-wrap;
@@ -1188,13 +1228,16 @@ export component AppWindow inherits Window {
                                         text: root.test-running ? "Тестирование…" : "Запустить тесты";
                                         primary: true;
                                         enabled: !root.busy && !root.test-running;
-                                        clicked => { root.run-tests(); }
+                                        clicked => {
+                                            root.reset-confirmations();
+                                            root.run-tests();
+                                        }
                                     }
                                 }
 
                                 Text {
                                     text: root.test-progress-text;
-                                    font-size: 12px;
+                                    font-size: Theme.font-xs;
                                     color: Theme.text-muted;
                                     vertical-alignment: center;
                                     horizontal-stretch: 1;
@@ -1204,10 +1247,19 @@ export component AppWindow inherits Window {
                                 VerticalLayout {
                                     alignment: center;
                                     AppButton {
-                                        text: "Очистить";
+                                        text: root.test-clear-confirm ? "Очистить?" : "Очистить";
                                         small: true;
+                                        danger: root.test-clear-confirm;
                                         enabled: !root.busy;
-                                        clicked => { root.clear-test-output(); }
+                                        clicked => {
+                                            if root.test-clear-confirm {
+                                                root.reset-confirmations();
+                                                root.clear-test-output();
+                                            } else {
+                                                root.reset-confirmations();
+                                                root.test-clear-confirm = true;
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1239,14 +1291,14 @@ export component AppWindow inherits Window {
 
                                         if root.test-output == "" : Text {
                                             text: "Здесь появится вывод официального скрипта тестов.";
-                                            font-size: 12px;
-                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            color: Theme.log-muted;
                                         }
 
                                         Text {
                                             text: root.test-output;
                                             font-family: "Consolas";
-                                            font-size: 12px;
+                                            font-size: Theme.font-xs;
                                             color: Theme.log-text;
                                             wrap: word-wrap;
                                         }
@@ -1267,7 +1319,10 @@ export component AppWindow inherits Window {
                                     AppButton {
                                         text: "Выполнить диагностику";
                                         enabled: !root.busy;
-                                        clicked => { root.run-diagnostics(); }
+                                        clicked => {
+                                            root.reset-confirmations();
+                                            root.run-diagnostics();
+                                        }
                                     }
                                 }
 
@@ -1276,10 +1331,19 @@ export component AppWindow inherits Window {
                                 VerticalLayout {
                                     alignment: center;
                                     AppButton {
-                                        text: "Очистить";
+                                        text: root.diag-clear-confirm ? "Очистить?" : "Очистить";
                                         small: true;
+                                        danger: root.diag-clear-confirm;
                                         enabled: !root.busy;
-                                        clicked => { root.clear-diag-output(); }
+                                        clicked => {
+                                            if root.diag-clear-confirm {
+                                                root.reset-confirmations();
+                                                root.clear-diag-output();
+                                            } else {
+                                                root.reset-confirmations();
+                                                root.diag-clear-confirm = true;
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1298,14 +1362,14 @@ export component AppWindow inherits Window {
 
                                         if root.diag-output == "" : Text {
                                             text: "Здесь появится результат проверки системы.";
-                                            font-size: 12px;
-                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            color: Theme.log-muted;
                                         }
 
                                         Text {
                                             text: root.diag-output;
                                             font-family: "Consolas";
-                                            font-size: 12px;
+                                            font-size: Theme.font-xs;
                                             color: Theme.log-text;
                                             wrap: word-wrap;
                                         }
@@ -1395,13 +1459,13 @@ export component AppWindow inherits Window {
 
                                         Text {
                                             text: "Запускать свёрнутым";
-                                            font-size: 14px;
+                                            font-size: Theme.font-base;
                                             color: Theme.text;
                                         }
 
                                         Text {
                                             text: "При старте приложение сразу уходит в трей";
-                                            font-size: 12px;
+                                            font-size: Theme.font-xs;
                                             color: Theme.text-muted;
                                         }
                                     }
@@ -1411,6 +1475,7 @@ export component AppWindow inherits Window {
                                         ToggleSwitch {
                                             checked: root.start-minimized;
                                             enabled: !root.busy;
+                                            label: "Запускать свёрнутым";
                                             toggled(v) => { root.set-start-minimized(v); }
                                         }
                                     }
@@ -1427,13 +1492,13 @@ export component AppWindow inherits Window {
 
                                         Text {
                                             text: "Автозапуск с Windows";
-                                            font-size: 14px;
+                                            font-size: Theme.font-base;
                                             color: Theme.text;
                                         }
 
                                         Text {
                                             text: "Трей + автоматический запуск последней стратегии";
-                                            font-size: 12px;
+                                            font-size: Theme.font-xs;
                                             color: Theme.text-muted;
                                         }
                                     }
@@ -1443,6 +1508,7 @@ export component AppWindow inherits Window {
                                         ToggleSwitch {
                                             checked: root.autostart;
                                             enabled: !root.busy;
+                                            label: "Автозапуск с Windows";
                                             toggled(v) => { root.set-autostart(v); }
                                         }
                                     }
@@ -1459,7 +1525,7 @@ export component AppWindow inherits Window {
 
                                 Text {
                                     text: "Закрытие окна сворачивает приложение в трей. Полный выход — через меню иконки в трее или кнопку ниже.";
-                                    font-size: 12px;
+                                    font-size: Theme.font-xs;
                                     color: Theme.text-muted;
                                     vertical-alignment: center;
                                     horizontal-stretch: 1;
@@ -1480,7 +1546,7 @@ export component AppWindow inherits Window {
 
                         Text {
                             text: "Иконка в трее: двойной щелчок открывает окно, меню — запуск, остановка, пресеты и выход.";
-                            font-size: 12px;
+                            font-size: Theme.font-xs;
                             color: Theme.text-muted;
                             wrap: word-wrap;
                         }
