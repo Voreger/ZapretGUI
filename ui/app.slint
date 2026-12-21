@@ -75,6 +75,10 @@ export component AppWindow inherits Window {
     in-out property <bool> ipset-filter: true;
     in-out property <string> game-filter-detail: "Диапазон по умолчанию";
     in-out property <string> ipset-filter-detail: "Список не загружен";
+    in-out property <bool> youtube-ws-available: false;
+    in-out property <int> youtube-ws-mode: 0;
+    in-out property <string> youtube-ws-status: "Недоступно";
+    in-out property <string> youtube-ws-detail: "";
     in-out property <string> filter-note: "";
 
     in-out property <[PresetItem]> presets: [];
@@ -126,6 +130,7 @@ export component AppWindow inherits Window {
     callback select-strategy(int);
     callback set-game-filter(bool);
     callback set-ipset-filter(bool);
+    callback set-youtube-ws(int);
     callback apply-preset(int);
     callback save-preset(string);
     callback update-preset(int);
@@ -684,6 +689,27 @@ export component AppWindow inherits Window {
                                     }
                                 }
 
+                                if root.youtube-ws-available : HorizontalLayout {
+                                    spacing: 10px;
+
+                                    Text {
+                                        text: "YouTube WS";
+                                        width: 110px;
+                                        font-size: Theme.font-sm;
+                                        color: Theme.text-muted;
+                                        vertical-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: root.youtube-ws-status;
+                                        font-size: Theme.font-sm;
+                                        color: Theme.text;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
                                 HorizontalLayout {
                                     spacing: 8px;
 
@@ -954,6 +980,85 @@ export component AppWindow inherits Window {
                                 }
                             }
 
+                            Card {
+                                title: "YouTube WS";
+                                subtitle: "Дополнительный профиль GooglevideoWS для загрузки видео YouTube. Хранится в utils\\youtube_ws.enabled.";
+
+                                if !root.youtube-ws-available : VerticalLayout {
+                                    spacing: 3px;
+
+                                    Text {
+                                        text: "Недоступно";
+                                        font-size: Theme.font-lg;
+                                        font-weight: 600;
+                                        color: Theme.text-muted;
+                                    }
+
+                                    Text {
+                                        text: "Нужна версия zapret v2 с winws2.exe и lua\\wssize-retry.lua.";
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                        wrap: word-wrap;
+                                    }
+                                }
+
+                                if root.youtube-ws-available : VerticalLayout {
+                                    spacing: 10px;
+
+                                    VerticalLayout {
+                                        spacing: 3px;
+
+                                        Text {
+                                            text: root.youtube-ws-status;
+                                            font-size: Theme.font-lg;
+                                            font-weight: 600;
+                                            color: root.youtube-ws-mode > 0 ? Theme.success : Theme.text;
+                                        }
+
+                                        Text {
+                                            text: root.youtube-ws-detail;
+                                            font-size: Theme.font-xs;
+                                            color: Theme.text-muted;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+
+                                        Chip {
+                                            text: "Выкл";
+                                            selected: root.youtube-ws-mode == 0;
+                                            enabled: !root.busy;
+                                            clicked => { root.set-youtube-ws(0); }
+                                        }
+
+                                        Chip {
+                                            text: "ws-disorder";
+                                            selected: root.youtube-ws-mode == 1;
+                                            enabled: !root.busy;
+                                            clicked => { root.set-youtube-ws(1); }
+                                        }
+
+                                        Chip {
+                                            text: "ws-disorder2";
+                                            selected: root.youtube-ws-mode == 2;
+                                            enabled: !root.busy;
+                                            clicked => { root.set-youtube-ws(2); }
+                                        }
+
+                                        Chip {
+                                            text: "ws-fake";
+                                            selected: root.youtube-ws-mode == 3;
+                                            enabled: !root.busy;
+                                            clicked => { root.set-youtube-ws(3); }
+                                        }
+
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                }
+                            }
+
                             if root.filter-note != "" : Rectangle {
                                 background: Theme.accent-soft;
                                 border-radius: Theme.radius-small;
@@ -981,7 +1086,7 @@ export component AppWindow inherits Window {
 
                             Card {
                                 title: "Сохранить текущую конфигурацию";
-                                subtitle: "В пресет попадут версия zapret, стратегия, Game Filter и IPSet Filter.";
+                                subtitle: "В пресет попадут версия zapret, стратегия, Game Filter, IPSet Filter и YouTube WS.";
 
                                 HorizontalLayout {
                                     spacing: 8px;

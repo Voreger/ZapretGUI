@@ -133,6 +133,36 @@ pub fn write_game_filter(version: &VersionInfo, filter: &GameFilter) -> std::io:
     std::fs::write(path, text)
 }
 
+/// Читает режим из `utils\youtube_ws.enabled` так же, как `service.bat`:
+/// нет файла — `ws-disorder`; файл есть, но валидного `mode=` нет — `disabled`.
+pub fn read_youtube_ws(version: &VersionInfo) -> YoutubeWsMode {
+    let path = flag_file(version, "youtube_ws.enabled");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return YoutubeWsMode::WsDisorder;
+    };
+
+    let mut mode = YoutubeWsMode::Disabled;
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim().eq_ignore_ascii_case("mode") {
+            if let Some(parsed) = YoutubeWsMode::parse(value) {
+                mode = parsed;
+            }
+        }
+    }
+    mode
+}
+
+pub fn write_youtube_ws(version: &VersionInfo, mode: YoutubeWsMode) -> std::io::Result<()> {
+    let path = flag_file(version, "youtube_ws.enabled");
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, format!("mode={}\r\n", mode.as_str()))
+}
+
 /// Проверка диапазонов вида "1024-65535" или "80,443,8000-8100".
 pub fn validate_ports(value: &str) -> bool {
     let value = value.trim();
@@ -158,41 +188,75 @@ pub fn validate_ports(value: &str) -> bool {
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum YoutubeWsMode {
+    Disabled,
+    WsDisorder,
+    WsDisorder2,
+    WsFake,
+}
+
+impl YoutubeWsMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            YoutubeWsMode::Disabled => "disabled",
+            YoutubeWsMode::WsDisorder => "ws-disorder",
+            YoutubeWsMode::WsDisorder2 => "ws-disorder2",
+            YoutubeWsMode::WsFake => "ws-fake",
+        }
+    }
+
+    /// Строгий разбор значения из `utils\youtube_ws.enabled`.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_lowercase().as_str() {
+            "disabled" => Some(YoutubeWsMode::Disabled),
+            "ws-disorder" => Some(YoutubeWsMode::WsDisorder),
+            "ws-disorder2" => Some(YoutubeWsMode::WsDisorder2),
+            "ws-fake" => Some(YoutubeWsMode::WsFake),
+            _ => None,
+        }
+    }
+
+    /// Индекс для чипов в интерфейсе: 0 — выкл, 1 — ws-disorder, 2 — ws-disorder2, 3 — ws-fake.
+    pub fn from_index(index: i32) -> Self {
+        match index {
+            0 => YoutubeWsMode::Disabled,
+            2 => YoutubeWsMode::WsDisorder2,
+            3 => YoutubeWsMode::WsFake,
+            _ => YoutubeWsMode::WsDisorder,
+        }
+    }
+
+    pub fn index(self) -> i32 {
+        match self {
+            YoutubeWsMode::Disabled => 0,
+            YoutubeWsMode::WsDisorder => 1,
+            YoutubeWsMode::WsDisorder2 => 2,
+            YoutubeWsMode::WsFake => 3,
+        }
+    }
+}
+
 /// Возвращает (%YoutubeWSOptions%, %YoutubeWSProfile%) для версии 2.x.
 fn youtube_ws_vars(version: &VersionInfo) -> (String, String) {
     if !version.has_youtube_ws {
         return (String::new(), String::new());
     }
 
-    let path = flag_file(version, "youtube_ws.enabled");
-    let mode = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| {
-            text.lines().find_map(|line| {
-                let (k, v) = line.split_once('=')?;
-                if k.trim().eq_ignore_ascii_case("mode") {
-                    Some(v.trim().to_lowercase())
-                } else {
-                    None
-                }
-            })
-        })
-        .unwrap_or_else(|| "ws-disorder".to_string());
-
-    let (actions, extra) = match mode.as_str() {
-        "ws-fake" => (
+    let (actions, extra) = match read_youtube_ws(version) {
+        YoutubeWsMode::Disabled => return (String::new(), String::new()),
+        YoutubeWsMode::WsFake => (
             "--lua-desync=fake:blob=gz:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5 --lua-desync=multidisorder:pos=1,midsld:ip_id=zero",
             "--blob=gz:0x00000000",
         ),
-        "ws-disorder" => (
+        YoutubeWsMode::WsDisorder => (
             "--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero",
             "",
         ),
-        "ws-disorder2" => (
+        YoutubeWsMode::WsDisorder2 => (
             "--lua-desync=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero",
             "",
         ),
-        _ => return (String::new(), String::new()),
     };
 
     let lua = format!("{}\\", version.path.join("lua").display());
@@ -487,6 +551,106 @@ mod tests {
         let back = read_game_filter(&version);
         assert_eq!(back.tcp, "1024-65535");
         assert_eq!(back.udp, "1-2");
+
+        let _ = std::fs::remove_dir_all(&version.path);
+    }
+
+    fn temp_youtube_version(tag: &str) -> VersionInfo {
+        let mut version = temp_version(tag);
+        version.has_youtube_ws = true;
+        std::fs::create_dir_all(version.path.join("lua")).unwrap();
+        std::fs::write(version.path.join("lua").join("wssize-retry.lua"), b"").unwrap();
+        version
+    }
+
+    #[test]
+    fn youtube_ws_roundtrip_and_defaults() {
+        let version = temp_youtube_version("youtube-ws");
+
+        // Без файла zapret включает ws-disorder по умолчанию.
+        assert_eq!(read_youtube_ws(&version), YoutubeWsMode::WsDisorder);
+
+        for mode in [
+            YoutubeWsMode::Disabled,
+            YoutubeWsMode::WsDisorder,
+            YoutubeWsMode::WsDisorder2,
+            YoutubeWsMode::WsFake,
+        ] {
+            write_youtube_ws(&version, mode).unwrap();
+            assert_eq!(read_youtube_ws(&version), mode);
+        }
+
+        // Файл с неизвестным режимом трактуется как disabled, как в service.bat.
+        std::fs::write(
+            version.path.join("utils").join("youtube_ws.enabled"),
+            "mode=unknown\r\n",
+        )
+        .unwrap();
+        assert_eq!(read_youtube_ws(&version), YoutubeWsMode::Disabled);
+
+        for (index, mode) in [
+            (0, YoutubeWsMode::Disabled),
+            (1, YoutubeWsMode::WsDisorder),
+            (2, YoutubeWsMode::WsDisorder2),
+            (3, YoutubeWsMode::WsFake),
+        ] {
+            assert_eq!(mode.index(), index);
+            assert_eq!(YoutubeWsMode::from_index(index), mode);
+        }
+
+        let _ = std::fs::remove_dir_all(&version.path);
+    }
+
+    #[test]
+    fn youtube_ws_substitution_in_launch_spec() {
+        let version = temp_youtube_version("youtube-ws-spec");
+        let bat = "@echo off\r\nstart \"zapret: x\" /min \"%BIN%winws2.exe\" %YoutubeWSOptions% ^\r\n%YoutubeWSProfile% ^\r\n--new ^\r\n--name=test\r\n";
+        std::fs::write(version.path.join("general.bat"), bat).unwrap();
+
+        write_youtube_ws(&version, YoutubeWsMode::Disabled).unwrap();
+        let spec = build_launch_spec(&version, "general.bat").unwrap();
+        assert!(!spec.args.contains('%'));
+        assert!(!spec.args.contains("GooglevideoWS"));
+        assert!(!spec.args.contains("wssize-retry.lua"));
+
+        write_youtube_ws(&version, YoutubeWsMode::WsDisorder).unwrap();
+        let spec = build_launch_spec(&version, "general.bat").unwrap();
+        assert!(!spec.args.contains('%'));
+        assert!(spec.args.contains("--name=GooglevideoWS"));
+        assert!(spec.args.contains("wssize-compensate.lua"));
+        assert!(spec
+            .args
+            .contains("multidisorder:pos=1,midsld-1:ip_id=zero"));
+        assert!(!spec.args.contains("--blob=gz:0x00000000"));
+
+        write_youtube_ws(&version, YoutubeWsMode::WsDisorder2).unwrap();
+        let spec = build_launch_spec(&version, "general.bat").unwrap();
+        assert!(spec
+            .args
+            .contains("multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero"));
+
+        write_youtube_ws(&version, YoutubeWsMode::WsFake).unwrap();
+        let spec = build_launch_spec(&version, "general.bat").unwrap();
+        assert!(spec
+            .args
+            .contains("--wf-tcp-empty=1 --ipcache-hostname=1 --lua-init=@\""));
+        assert!(spec
+            .args
+            .contains("wssize-retry.lua\" --blob=gz:0x00000000"));
+        assert!(spec.args.contains("fake:blob=gz:tcp_seq=-10000"));
+
+        let _ = std::fs::remove_dir_all(&version.path);
+    }
+
+    #[test]
+    fn youtube_ws_v1_has_no_profile() {
+        let version = temp_version("youtube-ws-v1");
+        let bat = "@echo off\r\nstart \"zapret: x\" /min \"%BIN%winws.exe\" %YoutubeWSOptions% ^\r\n%YoutubeWSProfile% ^\r\n--new\r\n--name=test\r\n";
+        std::fs::write(version.path.join("general.bat"), bat).unwrap();
+
+        let spec = build_launch_spec(&version, "general.bat").unwrap();
+        assert!(!spec.args.contains('%'));
+        assert!(!spec.args.contains("GooglevideoWS"));
 
         let _ = std::fs::remove_dir_all(&version.path);
     }

@@ -14,6 +14,9 @@ pub struct Preset {
     pub game_udp: String,
     #[serde(default)]
     pub ipset: bool,
+    /// Режим YouTube WS для пресета; пустая строка — не задан (старые пресеты его не меняют).
+    #[serde(default)]
+    pub youtube_ws: String,
 }
 
 fn default_game_mode() -> String {
@@ -132,5 +135,6 @@ mod tests {
         assert_eq!(preset.game_tcp, "1024-65535");
         assert_eq!(preset.game_udp, "1024-65535");
         assert!(!preset.ipset);
+        assert_eq!(preset.youtube_ws, "");
     }
 }
