@@ -199,6 +199,35 @@ fn apply_theme(ui: &AppWindow, mode: &str) {
     platform::window::apply_frame(ui);
 }
 
+fn youtube_ws_label(mode: strategy::YoutubeWsMode) -> String {
+    match mode {
+        strategy::YoutubeWsMode::Disabled => "Выключен".into(),
+        other => format!("Включён ({})", other.as_str()),
+    }
+}
+
+fn youtube_ws_detail(mode: strategy::YoutubeWsMode) -> &'static str {
+    match mode {
+        strategy::YoutubeWsMode::Disabled => {
+            "Профиль GooglevideoWS не добавляется в аргументы запуска."
+        }
+        strategy::YoutubeWsMode::WsDisorder => "Базовый multidisorder. Режим по умолчанию.",
+        strategy::YoutubeWsMode::WsDisorder2 => "Усиленный multidisorder по нескольким позициям.",
+        strategy::YoutubeWsMode::WsFake => "Fake-пакет вместе с multidisorder.",
+    }
+}
+
+fn preset_youtube_ws_label(value: &str) -> String {
+    if value.is_empty() {
+        return "—".into();
+    }
+    match strategy::YoutubeWsMode::parse(value) {
+        Some(strategy::YoutubeWsMode::Disabled) => "выкл".into(),
+        Some(mode) => mode.as_str().to_string(),
+        None => value.to_string(),
+    }
+}
+
 fn preset_game_label(preset: &Preset) -> String {
     match preset.game_mode.as_str() {
         "all" => format!("Game: TCP {} / UDP {}", preset.game_tcp, preset.game_udp),
@@ -216,11 +245,12 @@ fn preset_summary(state: &AppState, preset: &Preset) -> String {
         .map(|v| v.label())
         .unwrap_or_else(|| format!("{} (не найдена)", preset.version));
     format!(
-        "{} · {} · {} · IPSet: {}",
+        "{} · {} · {} · IPSet: {} · YouTube WS: {}",
         version,
         preset.strategy,
         preset_game_label(preset),
-        if preset.ipset { "вкл" } else { "выкл" }
+        if preset.ipset { "вкл" } else { "выкл" },
+        preset_youtube_ws_label(&preset.youtube_ws)
     )
 }
 
@@ -234,6 +264,9 @@ fn current_preset_index(state: &AppState, ui: &AppWindow) -> i32 {
     };
     let game = strategy::read_game_filter(&version);
     let ipset = lists::ipset_state(&version).is_loaded();
+    let youtube_ws = version
+        .has_youtube_ws
+        .then(|| strategy::read_youtube_ws(&version).as_str());
 
     state
         .config
@@ -243,10 +276,13 @@ fn current_preset_index(state: &AppState, ui: &AppWindow) -> i32 {
             let game_matches = p.game_mode == game.mode.as_str()
                 && (game.mode == strategy::GameFilterMode::Disabled
                     || (p.game_tcp == game.tcp && p.game_udp == game.udp));
+            let youtube_ws_matches =
+                p.youtube_ws.is_empty() || youtube_ws == Some(p.youtube_ws.as_str());
             p.version == version.name
                 && p.strategy == strategy_name
                 && game_matches
                 && p.ipset == ipset
+                && youtube_ws_matches
         })
         .map(|i| i as i32)
         .unwrap_or(-1)
@@ -285,6 +321,11 @@ fn preset_from_current(state: &AppState, ui: &AppWindow, name: String) -> Result
         .ok_or_else(|| "Сначала выбери стратегию.".to_string())?;
     let game = strategy::read_game_filter(&version);
     let ipset = lists::ipset_state(&version).is_loaded();
+    let youtube_ws = if version.has_youtube_ws {
+        strategy::read_youtube_ws(&version).as_str().to_string()
+    } else {
+        String::new()
+    };
 
     Ok(Preset {
         name,
@@ -294,6 +335,7 @@ fn preset_from_current(state: &AppState, ui: &AppWindow, name: String) -> Result
         game_tcp: game.tcp,
         game_udp: game.udp,
         ipset,
+        youtube_ws,
     })
 }
 
@@ -465,6 +507,14 @@ fn apply_preset(ui: &AppWindow, state: &Arc<Mutex<AppState>>, index: i32) {
             push_log(ui, format!("Game Filter: {err}"));
         }
 
+        if version.has_youtube_ws {
+            if let Some(mode) = strategy::YoutubeWsMode::parse(&preset.youtube_ws) {
+                if let Err(err) = strategy::write_youtube_ws(&version, mode) {
+                    push_log(ui, format!("YouTube WS: {err}"));
+                }
+            }
+        }
+
         let loaded = lists::ipset_state(&version).is_loaded();
         if preset.ipset != loaded {
             let result = if preset.ipset {
@@ -615,6 +665,20 @@ fn apply_filters(ui: &AppWindow, state: &AppState, version: &VersionInfo) {
         }
         .into(),
     );
+
+    if version.has_youtube_ws {
+        let mode = strategy::read_youtube_ws(version);
+        ui.set_youtube_ws_available(true);
+        ui.set_youtube_ws_mode(mode.index());
+        ui.set_youtube_ws_status(youtube_ws_label(mode).into());
+        ui.set_youtube_ws_detail(youtube_ws_detail(mode).into());
+    } else {
+        ui.set_youtube_ws_available(false);
+        ui.set_youtube_ws_mode(0);
+        ui.set_youtube_ws_status("Недоступно".into());
+        ui.set_youtube_ws_detail("".into());
+    }
+
     ui.set_filter_note(filter_note(state).into());
     set_presets_model(ui, state);
 }
@@ -1331,6 +1395,52 @@ fn main() -> Result<(), slint::PlatformError> {
                 Err(err) => {
                     push_log(&ui, format!("IPSet: {err}"));
                     ui.set_ipset_filter(!enabled);
+                }
+            }
+        });
+    }
+
+    // ---- YouTube WS ----
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_set_youtube_ws(move |index| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() {
+                push_log(&ui, "Дождись завершения текущей операции.");
+                return;
+            }
+            let mut state = state.lock().unwrap();
+            let Some(version) = version_at(&state, ui.get_selected_version()) else {
+                push_log(&ui, "Сначала выбери версию zapret.");
+                return;
+            };
+            if !version.has_youtube_ws {
+                push_log(
+                    &ui,
+                    "YouTube WS доступен только в zapret v2 (нужны winws2.exe и lua\\wssize-retry.lua).",
+                );
+                apply_filters(&ui, &state, &version);
+                return;
+            }
+
+            let mode = strategy::YoutubeWsMode::from_index(index);
+            match strategy::write_youtube_ws(&version, mode) {
+                Ok(()) => {
+                    apply_filters(&ui, &state, &version);
+                    let label = match mode {
+                        strategy::YoutubeWsMode::Disabled => "выключен",
+                        other => other.as_str(),
+                    };
+                    push_log(&ui, format!("YouTube WS: {label}."));
+                    restart_after_filter(&ui, &mut state);
+                }
+                Err(err) => {
+                    push_log(
+                        &ui,
+                        format!("Не удалось записать youtube_ws.enabled: {err}"),
+                    );
+                    apply_filters(&ui, &state, &version);
                 }
             }
         });

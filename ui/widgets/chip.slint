@@ -4,27 +4,33 @@ import { FocusRing } from "focus-ring.slint";
 export component Chip inherits Rectangle {
     in property <string> text: "";
     in property <bool> selected: false;
+    in property <bool> enabled: true;
     callback clicked();
 
     height: 32px;
     min-width: 84px;
     border-radius: 16px;
     border-width: 1px;
-    border-color: root.selected
-        ? (touch.pressed ? Theme.accent-pressed : Theme.accent)
-        : Theme.border-strong;
-    background: root.selected
-        ? (touch.pressed ? Theme.pressed : Theme.accent-soft)
-        : (touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : Theme.card);
+    border-color: !root.enabled ? Theme.border
+        : root.selected
+            ? (touch.pressed ? Theme.accent-pressed : Theme.accent)
+            : Theme.border-strong;
+    background: !root.enabled ? Theme.control
+        : root.selected
+            ? (touch.pressed ? Theme.pressed : Theme.accent-soft)
+            : (touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : Theme.card);
     animate background { duration: 120ms; }
     animate border-color { duration: 120ms; }
 
     accessible-role: radio-button;
     accessible-label: root.text;
+    accessible-enabled: root.enabled;
     accessible-checkable: true;
     accessible-checked: root.selected;
     accessible-action-default => {
-        root.clicked();
+        if (root.enabled) {
+            root.clicked();
+        }
     }
     forward-focus: focus-scope;
 
@@ -37,9 +43,10 @@ export component Chip inherits Rectangle {
             text: root.selected ? "✓ " + root.text : root.text;
             font-size: Theme.font-sm;
             font-weight: root.selected ? 600 : 400;
-            color: root.selected
-                ? (touch.pressed ? Theme.accent-pressed : Theme.accent)
-                : Theme.text;
+            color: !root.enabled ? Theme.text-muted
+                : root.selected
+                    ? (touch.pressed ? Theme.accent-pressed : Theme.accent)
+                    : Theme.text;
             horizontal-alignment: center;
             vertical-alignment: center;
             overflow: elide;
@@ -48,6 +55,7 @@ export component Chip inherits Rectangle {
     }
 
     touch := TouchArea {
+        enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => {
             root.clicked();
@@ -57,6 +65,7 @@ export component Chip inherits Rectangle {
     focus-scope := FocusScope {
         x: 0;
         width: 0; // Не перехватывает клики, только клавиатурный фокус.
+        enabled: root.enabled;
 
         key-pressed(event) => {
             if (event.text == Key.Space || event.text == Key.Return) {
@@ -67,7 +76,7 @@ export component Chip inherits Rectangle {
         }
     }
 
-    if focus-scope.has-focus : FocusRing {
+    if focus-scope.has-focus && root.enabled : FocusRing {
         x: 0;
         y: 0;
         width: root.width;
