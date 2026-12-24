@@ -2069,6 +2069,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(ui) = ui_weak.upgrade() else { return };
             if ui.get_busy() {
                 push_log(&ui, "Дождись завершения текущей операции.");
+                platform::tray::notify("Дождись завершения текущей операции.");
                 return;
             }
             ui.set_discord_cache_status("Очистка кэша Discord…".into());
@@ -2094,11 +2095,13 @@ fn main() -> Result<(), slint::PlatformError> {
                                 };
                                 ui.set_discord_cache_status(summary.clone().into());
                                 push_log(&ui, format!("Кэш Discord: {summary}"));
+                                platform::tray::notify(&format!("Кэш Discord: {summary}"));
                             }
                             Err(err) => {
                                 let msg = format!("Кэш Discord: {err}");
                                 ui.set_discord_cache_status(msg.clone().into());
-                                push_log(&ui, msg);
+                                push_log(&ui, &msg);
+                                platform::tray::notify(&msg);
                             }
                         }
                     }
