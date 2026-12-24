@@ -1,3 +1,4 @@
+pub mod discord;
 pub mod discovery;
 pub mod lists;
 pub mod runner;

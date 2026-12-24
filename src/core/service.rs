@@ -1,7 +1,15 @@
 use crate::core::discovery::VersionInfo;
 use crate::core::strategy;
 use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -70,7 +78,7 @@ pub fn process_exists(image: &str) -> bool {
         "tasklist.exe",
         &["/FI", &format!("IMAGENAME eq {image}"), "/NH"],
     ) {
-        Ok(out) => out.to_lowercase().contains(image),
+        Ok(out) => out.to_lowercase().contains(&image.to_lowercase()),
         Err(_) => false,
     }
 }
@@ -181,14 +189,158 @@ pub fn stop() -> Result<String, String> {
     run_tool("sc.exe", &["stop", "zapret"])
 }
 
-pub fn remove() -> Result<String, String> {
+/// Останавливает и удаляет службу `zapret`, не трогая процессы winws.
+pub fn stop_and_delete_service() -> String {
     let mut log = Vec::new();
 
     stop_service_and_wait();
     if let Ok(out) = run_tool("sc.exe", &["delete", "zapret"]) {
-        log.push(out);
+        if !out.trim().is_empty() {
+            log.push(out);
+        }
     }
     wait_service_deleted();
+    log.join("\n")
+}
+
+/// Путь к бинарнику, из которого установлена служба `zapret`.
+pub fn installed_binary_path() -> Option<PathBuf> {
+    let out = run_tool(
+        "reg.exe",
+        &[
+            "query",
+            r"HKLM\System\CurrentControlSet\Services\zapret",
+            "/v",
+            "ImagePath",
+        ],
+    )
+    .ok()?;
+    parse_installed_binary(&out)
+}
+
+fn parse_installed_binary(output: &str) -> Option<PathBuf> {
+    for line in output.lines() {
+        if !line.to_lowercase().contains("imagepath") {
+            continue;
+        }
+        let type_pos = line.find("REG_")?;
+        let rest = &line[type_pos..];
+        let (_, value) = rest.split_once(|c: char| c.is_whitespace())?;
+        let value = value.trim();
+        let exe = if let Some(quoted) = value.strip_prefix('"') {
+            quoted.split('"').next().unwrap_or("")
+        } else {
+            value.split_whitespace().next().unwrap_or("")
+        };
+        if !exe.is_empty() {
+            return Some(PathBuf::from(exe));
+        }
+    }
+    None
+}
+
+/// Сравнивает пути Windows без учёта регистра (включая `\\?\`-префикс).
+pub fn path_is_within(path: &Path, dir: &Path) -> bool {
+    fn normalize(path: &Path) -> String {
+        let raw = path.to_string_lossy().replace('/', "\\");
+        let raw = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+        raw.trim_end_matches('\\').to_lowercase()
+    }
+    let child = normalize(path);
+    let parent = normalize(dir);
+    child == parent || child.starts_with(&format!("{parent}\\"))
+}
+
+fn process_image_path(pid: u32) -> Option<PathBuf> {
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut buf = vec![0u16; 32768];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len);
+        CloseHandle(handle);
+        if ok == 0 || len == 0 {
+            return None;
+        }
+        Some(PathBuf::from(String::from_utf16_lossy(
+            &buf[..len as usize],
+        )))
+    }
+}
+
+/// Процессы (PID, имя), исполняемые из указанной папки.
+pub fn processes_in_dir(dir: &Path) -> Vec<(u32, String)> {
+    let mut result = Vec::new();
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot.is_null() || snapshot == INVALID_HANDLE_VALUE {
+            return result;
+        }
+
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut ok = Process32FirstW(snapshot, &mut entry);
+        while ok != 0 {
+            let pid = entry.th32ProcessID;
+            if pid != 0 {
+                if let Some(path) = process_image_path(pid) {
+                    if path_is_within(&path, dir) {
+                        let len = entry
+                            .szExeFile
+                            .iter()
+                            .position(|&c| c == 0)
+                            .unwrap_or(entry.szExeFile.len());
+                        let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+                        result.push((pid, name));
+                    }
+                }
+            }
+            ok = Process32NextW(snapshot, &mut entry);
+        }
+        CloseHandle(snapshot);
+    }
+    result
+}
+
+/// Завершает процессы, запущенные из папки версии (winws, батники и т.п.).
+pub fn terminate_processes_in_dir(dir: &Path) -> Vec<String> {
+    let mut log = Vec::new();
+    let processes = processes_in_dir(dir);
+    if processes.is_empty() {
+        return log;
+    }
+
+    for (pid, name) in &processes {
+        let pid_arg = pid.to_string();
+        match run_tool("taskkill.exe", &["/PID", &pid_arg, "/F"]) {
+            Ok(_) => log.push(format!("Остановлен процесс {name} (PID {pid}).")),
+            Err(err) => log.push(format!("Не удалось остановить {name} (PID {pid}): {err}")),
+        }
+    }
+
+    // Ждём, пока процессы действительно завершатся и отпустят файлы.
+    for _ in 0..30 {
+        let remaining = processes_in_dir(dir);
+        if !remaining
+            .iter()
+            .any(|(pid, _)| processes.iter().any(|(old, _)| old == pid))
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    log
+}
+
+pub fn remove() -> Result<String, String> {
+    let mut log = Vec::new();
+
+    let service_log = stop_and_delete_service();
+    if !service_log.trim().is_empty() {
+        log.push(service_log);
+    }
 
     for image in ["winws2.exe", "winws.exe"] {
         if process_exists(image) {
@@ -234,5 +386,43 @@ pub fn run_tool(program: &str, args: &[&str]) -> Result<String, String> {
         } else {
             combined
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_service_image_path() {
+        let out = "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\zapret\r\n    ImagePath    REG_EXPAND_SZ    \"C:\\Zapret\\zapret-discord-youtube-2.0.0\\bin\\winws2.exe\" --wf-tcp=80\r\n";
+        assert_eq!(
+            parse_installed_binary(out).unwrap(),
+            PathBuf::from(r"C:\Zapret\zapret-discord-youtube-2.0.0\bin\winws2.exe")
+        );
+
+        let out = "    ImagePath    REG_SZ    C:\\Zapret\\v1\\bin\\winws.exe --wf-tcp=80";
+        assert_eq!(
+            parse_installed_binary(out).unwrap(),
+            PathBuf::from(r"C:\Zapret\v1\bin\winws.exe")
+        );
+    }
+
+    #[test]
+    fn checks_path_within_directory() {
+        let dir = Path::new(r"C:\Zapret\zapret-discord-youtube-2.0.0");
+        assert!(path_is_within(
+            Path::new(r"c:\zapret\ZAPRET-DISCORD-YOUTUBE-2.0.0\bin\winws2.exe"),
+            dir
+        ));
+        assert!(path_is_within(dir, dir));
+        assert!(!path_is_within(
+            Path::new(r"C:\Zapret\zapret-discord-youtube-2.0.0-alt\bin\winws2.exe"),
+            dir
+        ));
+        assert!(!path_is_within(
+            Path::new(r"C:\Zapret\zapret-discord-youtube-2.0.1\bin\winws2.exe"),
+            dir
+        ));
     }
 }

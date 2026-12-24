@@ -63,6 +63,7 @@ export component AppWindow inherits Window {
     in-out property <[string]> versions: [];
     in-out property <int> selected-version: 0;
     in-out property <string> selected-version-name: "—";
+    in-out property <bool> version-delete-confirm: false;
 
     in-out property <[StrategyCardItem]> strategy-column-a: [];
     in-out property <[StrategyCardItem]> strategy-column-b: [];
@@ -118,6 +119,8 @@ export component AppWindow inherits Window {
     in-out property <bool> test-clear-confirm: false;
     in-out property <string> diag-output: "";
     in-out property <bool> diag-clear-confirm: false;
+    in-out property <bool> discord-clear-confirm: false;
+    in-out property <string> discord-cache-status: "Кэш ещё не очищался.";
 
     // ---- actions ----
     callback launch();
@@ -127,6 +130,7 @@ export component AppWindow inherits Window {
     callback open-folder();
     callback refresh();
     callback select-version(int);
+    callback delete-version();
     callback select-strategy(int);
     callback set-game-filter(bool);
     callback set-ipset-filter(bool);
@@ -144,6 +148,7 @@ export component AppWindow inherits Window {
     callback download-zapret-update();
     callback run-tests();
     callback run-diagnostics();
+    callback clear-discord-cache();
     callback clear-log();
     callback clear-test-output();
     callback clear-diag-output();
@@ -158,6 +163,8 @@ export component AppWindow inherits Window {
         root.log-clear-confirm = false;
         root.test-clear-confirm = false;
         root.diag-clear-confirm = false;
+        root.discord-clear-confirm = false;
+        root.version-delete-confirm = false;
         root.preset-confirm = -1;
         root.preset-update-confirm = -1;
     }
@@ -168,6 +175,8 @@ export component AppWindow inherits Window {
             || root.log-clear-confirm
             || root.test-clear-confirm
             || root.diag-clear-confirm
+            || root.discord-clear-confirm
+            || root.version-delete-confirm
             || root.preset-confirm >= 0
             || root.preset-update-confirm >= 0;
     }
@@ -821,7 +830,10 @@ export component AppWindow inherits Window {
                                     for v[i] in root.versions : Chip {
                                         text: v;
                                         selected: i == root.selected-version;
-                                        clicked => { root.select-version(i); }
+                                        clicked => {
+                                            root.reset-confirmations();
+                                            root.select-version(i);
+                                        }
                                     }
 
                                     Rectangle { horizontal-stretch: 1; }
@@ -832,7 +844,54 @@ export component AppWindow inherits Window {
                                             text: "Обновить";
                                             small: true;
                                             enabled: !root.busy;
-                                            clicked => { root.refresh(); }
+                                            clicked => {
+                                                root.reset-confirmations();
+                                                root.refresh();
+                                            }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            text: root.version-delete-confirm ? "Удалить?" : "Удалить";
+                                            small: true;
+                                            danger: true;
+                                            enabled: !root.busy && root.versions.length > 0 && root.selected-version-name != "—";
+                                            clicked => {
+                                                if root.version-delete-confirm {
+                                                    root.reset-confirmations();
+                                                    root.delete-version();
+                                                } else {
+                                                    root.reset-confirmations();
+                                                    root.version-delete-confirm = true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if root.version-delete-confirm : Rectangle {
+                                    background: Theme.warning-soft;
+                                    border-radius: Theme.radius-small;
+                                    border-width: 1px;
+                                    border-color: Theme.warning-border;
+
+                                    HorizontalLayout {
+                                        padding: 10px;
+                                        spacing: 8px;
+
+                                        VerticalLayout {
+                                            alignment: center;
+                                            WarningIcon { }
+                                        }
+
+                                        Text {
+                                            text: "Папка выбранной версии будет удалена без возможности восстановления. Запущенные процессы этой версии и её служба будут остановлены.";
+                                            font-size: Theme.font-xs;
+                                            color: Theme.warning;
+                                            horizontal-stretch: 1;
+                                            wrap: word-wrap;
                                         }
                                     }
                                 }
@@ -1510,6 +1569,68 @@ export component AppWindow inherits Window {
                                                 color: Theme.log-text;
                                                 wrap: word-wrap;
                                             }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Card {
+                                title: "Кэш Discord";
+                                subtitle: "Закрывает Discord (Stable, PTB, Canary, Development), если он запущен, и удаляет папки Cache, Code Cache и GPUCache в %APPDATA%. Настройки и вход не затрагиваются.";
+
+                                HorizontalLayout {
+                                    spacing: 12px;
+
+                                    Text {
+                                        text: root.discord-cache-status;
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            text: root.discord-clear-confirm ? "Очистить?" : "Очистить кэш Discord";
+                                            small: true;
+                                            danger: root.discord-clear-confirm;
+                                            enabled: !root.busy;
+                                            clicked => {
+                                                if root.discord-clear-confirm {
+                                                    root.reset-confirmations();
+                                                    root.clear-discord-cache();
+                                                } else {
+                                                    root.reset-confirmations();
+                                                    root.discord-clear-confirm = true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if root.discord-clear-confirm : Rectangle {
+                                    background: Theme.warning-soft;
+                                    border-radius: Theme.radius-small;
+                                    border-width: 1px;
+                                    border-color: Theme.warning-border;
+
+                                    HorizontalLayout {
+                                        padding: 10px;
+                                        spacing: 8px;
+
+                                        VerticalLayout {
+                                            alignment: center;
+                                            WarningIcon { }
+                                        }
+
+                                        Text {
+                                            text: "Запущенный Discord будет принудительно закрыт — несохранённые сообщения могут не отправиться.";
+                                            font-size: Theme.font-xs;
+                                            color: Theme.warning;
+                                            horizontal-stretch: 1;
+                                            wrap: word-wrap;
                                         }
                                     }
                                 }
