@@ -7,12 +7,12 @@ mod core;
 mod platform;
 
 use config::{Config, Preset};
-use core::discovery::{find_strategies, find_versions, VersionInfo};
+use core::discovery::{self, find_strategies, find_versions, VersionInfo};
 use core::runner::Runner;
 use core::service::{self, ServiceStatus};
 use core::tests::{self as test_reports, TestSummary};
 use core::updates::{self, ReleaseInfo};
-use core::{lists, strategy};
+use core::{discord, lists, strategy};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
@@ -689,8 +689,21 @@ fn reload_versions(ui: &AppWindow, state: &mut AppState, announce: bool) {
         state.versions.clear();
         state.strategies.clear();
         set_versions_model(ui, state);
+        ui.set_selected_version(0);
         ui.set_selected_version_name("—".into());
+        ui.set_selected_strategy(0);
+        ui.set_selected_strategy_name("—".into());
+        ui.set_game_filter(false);
+        ui.set_ipset_filter(false);
+        ui.set_game_filter_detail("Версия zapret не выбрана".into());
+        ui.set_ipset_filter_detail("Версия zapret не выбрана".into());
+        ui.set_youtube_ws_available(false);
+        ui.set_youtube_ws_mode(0);
+        ui.set_youtube_ws_status("Недоступно".into());
+        ui.set_youtube_ws_detail("".into());
+        ui.set_filter_note("".into());
         apply_ratings(ui, state, None);
+        set_presets_model(ui, state);
         return;
     };
 
@@ -701,8 +714,20 @@ fn reload_versions(ui: &AppWindow, state: &mut AppState, announce: bool) {
 
     if state.versions.is_empty() {
         state.strategies.clear();
+        ui.set_selected_version(0);
         ui.set_selected_version_name("—".into());
+        ui.set_selected_strategy_name("—".into());
+        ui.set_game_filter(false);
+        ui.set_ipset_filter(false);
+        ui.set_game_filter_detail("Версия zapret не выбрана".into());
+        ui.set_ipset_filter_detail("Версия zapret не выбрана".into());
+        ui.set_youtube_ws_available(false);
+        ui.set_youtube_ws_mode(0);
+        ui.set_youtube_ws_status("Недоступно".into());
+        ui.set_youtube_ws_detail("".into());
+        ui.set_filter_note("".into());
         apply_ratings(ui, state, None);
+        set_presets_model(ui, state);
         push_log(
             ui,
             format!(
@@ -1183,6 +1208,142 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             switch_selection(&ui, &state, |st| select_version(&ui, st, index));
+        });
+    }
+
+    // ---- удаление версии zapret ----
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_delete_version(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_test_running() {
+                push_log(&ui, "Дождись завершения текущей операции.");
+                return;
+            }
+
+            let version = {
+                let st = state.lock().unwrap();
+                match version_at(&st, ui.get_selected_version()) {
+                    Some(version) => version,
+                    None => {
+                        push_log(&ui, "Сначала выбери версию zapret.");
+                        return;
+                    }
+                }
+            };
+
+            // Ручной запуск именно этой версии останавливаем до удаления файлов.
+            {
+                let st = state.lock().unwrap();
+                if st.runner.running_in_dir(&version.path) {
+                    if let Err(err) = st.runner.stop() {
+                        push_log(&ui, format!("Не удалось остановить стратегию: {err}"));
+                        return;
+                    }
+                    update_status_summary(&ui, &st);
+                    push_log(
+                        &ui,
+                        format!("Запущенная стратегия версии {} остановлена.", version.name),
+                    );
+                }
+            }
+
+            ui.set_version_delete_confirm(false);
+            push_log(
+                &ui,
+                format!(
+                    "Удаление версии {} ({})…",
+                    version.name,
+                    version.path.display()
+                ),
+            );
+            set_busy(&ui, true, "Удаление версии zapret…");
+            let ui_weak = ui.as_weak();
+            let state = state.clone();
+            std::thread::spawn(move || {
+                let mut notes = Vec::new();
+
+                // Если служба запущена из удаляемой версии — останавливаем и удаляем её.
+                if service::status().installed {
+                    if let Some(binary) = service::installed_binary_path() {
+                        if service::path_is_within(&binary, &version.path) {
+                            notes.push(
+                                "Служба zapret использовала удаляемую версию — остановка и удаление службы."
+                                    .to_string(),
+                            );
+                            let log = service::stop_and_delete_service();
+                            if !log.trim().is_empty() {
+                                notes.push(log);
+                            }
+                        }
+                    }
+                }
+
+                notes.extend(service::terminate_processes_in_dir(&version.path));
+
+                let result = discovery::remove_version(&version);
+                let svc = service::status();
+
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_weak.upgrade() {
+                        set_busy(&ui, false, "");
+                        for note in notes {
+                            push_log(&ui, note);
+                        }
+                        match result {
+                            Ok(()) => {
+                                push_log(&ui, format!("Версия {} удалена.", version.name));
+                                let mut st = state.lock().unwrap();
+                                if st.config.selected_version.as_deref()
+                                    == Some(version.name.as_str())
+                                {
+                                    st.config.selected_version = None;
+                                    st.config.selected_strategy = None;
+                                }
+                                if st
+                                    .config
+                                    .root
+                                    .as_ref()
+                                    .map(|root| !root.exists())
+                                    .unwrap_or(false)
+                                {
+                                    st.config.root = None;
+                                    ui.set_zapret_root("Папка не выбрана".into());
+                                }
+                                let affected_presets = st
+                                    .config
+                                    .presets
+                                    .iter()
+                                    .filter(|preset| preset.version == version.name)
+                                    .count();
+                                if affected_presets > 0 {
+                                    push_log(
+                                        &ui,
+                                        format!(
+                                            "Пресеты с этой версией ({affected_presets}) сохранены — верни версию или обнови их."
+                                        ),
+                                    );
+                                }
+                                reload_versions(&ui, &mut st, false);
+                                st.config.save();
+                                apply_service_status(&ui, &mut st, svc);
+                            }
+                            Err(err) => {
+                                push_log(
+                                    &ui,
+                                    format!("Не удалось удалить версию {}: {err}", version.name),
+                                );
+                                let mut st = state.lock().unwrap();
+                                if st.config.root.is_some() {
+                                    reload_versions(&ui, &mut st, false);
+                                }
+                                apply_service_status(&ui, &mut st, svc);
+                            }
+                        }
+                    }
+                });
+            });
         });
     }
 
@@ -1894,6 +2055,54 @@ fn main() -> Result<(), slint::PlatformError> {
                         set_busy(&ui, false, "");
                         for line in lines {
                             push_diag_output(&ui, line);
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    // ---- очистка кэша Discord ----
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_clear_discord_cache(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() {
+                push_log(&ui, "Дождись завершения текущей операции.");
+                platform::tray::notify("Дождись завершения текущей операции.");
+                return;
+            }
+            ui.set_discord_cache_status("Очистка кэша Discord…".into());
+            set_busy(&ui, true, "Очистка кэша Discord…");
+            let ui_weak = ui.as_weak();
+            std::thread::spawn(move || {
+                let result = discord::clear_cache();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_weak.upgrade() {
+                        set_busy(&ui, false, "");
+                        match result {
+                            Ok(report) => {
+                                for line in &report.lines {
+                                    push_log(&ui, line);
+                                }
+                                let summary = if report.errors == 0 {
+                                    format!("Готово: удалено папок кэша — {}.", report.cleared)
+                                } else {
+                                    format!(
+                                        "Завершено с ошибками: удалено {}, ошибок {}.",
+                                        report.cleared, report.errors
+                                    )
+                                };
+                                ui.set_discord_cache_status(summary.clone().into());
+                                push_log(&ui, format!("Кэш Discord: {summary}"));
+                                platform::tray::notify(&format!("Кэш Discord: {summary}"));
+                            }
+                            Err(err) => {
+                                let msg = format!("Кэш Discord: {err}");
+                                ui.set_discord_cache_status(msg.clone().into());
+                                push_log(&ui, &msg);
+                                platform::tray::notify(&msg);
+                            }
                         }
                     }
                 });

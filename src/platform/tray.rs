@@ -31,6 +31,7 @@ const IDM_SHOW: usize = 1001;
 const IDM_START: usize = 1002;
 const IDM_STOP: usize = 1003;
 const IDM_EXIT: usize = 1004;
+const IDM_CLEAR_DISCORD: usize = 1005;
 
 /// Пункты подменю пресетов идут подряд начиная с этого ID.
 const IDM_PRESET_BASE: usize = 2000;
@@ -288,6 +289,7 @@ unsafe fn show_menu(hwnd: HWND) {
     let open = to_wide("Открыть");
     let start = to_wide("Запустить стратегию");
     let stop = to_wide("Остановить стратегию");
+    let clear_discord = to_wide("Очистить кэш Discord");
     let exit = to_wide("Выход");
 
     let running = RUNNING.load(Ordering::SeqCst);
@@ -341,6 +343,8 @@ unsafe fn show_menu(hwnd: HWND) {
     }
 
     AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+    AppendMenuW(menu, MF_STRING, IDM_CLEAR_DISCORD, clear_discord.as_ptr());
+    AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
     AppendMenuW(menu, MF_STRING, IDM_EXIT, exit.as_ptr());
 
     let mut pt = POINT { x: 0, y: 0 };
@@ -364,6 +368,7 @@ unsafe fn show_menu(hwnd: HWND) {
         IDM_SHOW => show_window(),
         IDM_START => with_ui(|ui| ui.invoke_launch()),
         IDM_STOP => with_ui(|ui| ui.invoke_stop()),
+        IDM_CLEAR_DISCORD => with_ui(|ui| ui.invoke_clear_discord_cache()),
         IDM_EXIT => quit(),
         command if command >= IDM_PRESET_BASE => {
             with_ui(move |ui| ui.invoke_apply_preset((command - IDM_PRESET_BASE) as i32))
@@ -395,6 +400,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 IDM_SHOW => show_window(),
                 IDM_START => with_ui(|ui| ui.invoke_launch()),
                 IDM_STOP => with_ui(|ui| ui.invoke_stop()),
+                IDM_CLEAR_DISCORD => with_ui(|ui| ui.invoke_clear_discord_cache()),
                 IDM_EXIT => quit(),
                 command if command >= IDM_PRESET_BASE => {
                     with_ui(move |ui| ui.invoke_apply_preset((command - IDM_PRESET_BASE) as i32))

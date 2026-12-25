@@ -63,27 +63,54 @@ impl Default for Config {
     }
 }
 
-/// Конфиг стараемся держать рядом с exe (portable). Если папка только для
-/// чтения — уходим в %APPDATA%.
-pub fn config_path() -> PathBuf {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let config = dir.join("ZapretGUI.config.json");
-            if config.exists() {
-                return config;
-            }
-            let probe = dir.join(".zapretgui-write-test");
-            if std::fs::write(&probe, b"").is_ok() {
-                let _ = std::fs::remove_file(&probe);
-                return config;
-            }
-        }
-    }
-
+/// Папка пользовательских конфигов: `%APPDATA%\ZapretGUI` (Roaming, следует
+/// за профилем пользователя). Если переменная недоступна — `%LOCALAPPDATA%`,
+/// затем временная папка.
+pub fn config_dir() -> PathBuf {
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
         .unwrap_or_else(std::env::temp_dir);
-    base.join("ZapretGUI").join("config.json")
+    base.join("ZapretGUI")
+}
+
+pub fn config_path() -> PathBuf {
+    let target = config_dir().join("config.json");
+    for legacy in legacy_config_paths() {
+        migrate_legacy_config(&target, &legacy);
+        if target.exists() {
+            break;
+        }
+    }
+    target
+}
+
+/// Старые места, где мог лежать конфиг: рядом с exe (portable-режим).
+fn legacy_config_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            paths.push(dir.join("ZapretGUI.config.json"));
+        }
+    }
+    paths
+}
+
+/// Переносит старый portable-конфиг в пользовательскую папку. Исходный файл
+/// удаляем только после успешного копирования.
+fn migrate_legacy_config(target: &std::path::Path, legacy: &std::path::Path) {
+    if target.exists() || !legacy.is_file() {
+        return;
+    }
+    if let Some(dir) = target.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if std::fs::rename(legacy, target).is_ok() {
+        return;
+    }
+    if std::fs::copy(legacy, target).is_ok() {
+        let _ = std::fs::remove_file(legacy);
+    }
 }
 
 impl Config {
@@ -136,5 +163,41 @@ mod tests {
         assert_eq!(preset.game_udp, "1024-65535");
         assert!(!preset.ipset);
         assert_eq!(preset.youtube_ws, "");
+    }
+
+    #[test]
+    fn legacy_config_is_migrated() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+        let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!(
+            "zapretgui-config-migrate-{}-{}",
+            std::process::id(),
+            id
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let legacy = dir.join("exe").join("ZapretGUI.config.json");
+        let target = dir.join("AppData").join("ZapretGUI").join("config.json");
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        std::fs::write(&legacy, r#"{"theme":"dark"}"#).unwrap();
+
+        migrate_legacy_config(&target, &legacy);
+
+        assert!(target.is_file());
+        assert!(!legacy.exists());
+        let config: Config =
+            serde_json::from_str(&std::fs::read_to_string(&target).unwrap()).unwrap();
+        assert_eq!(config.theme_mode(), "dark");
+
+        // Существующий новый конфиг не перезаписывается старым.
+        let newer = dir.join("exe2").join("ZapretGUI.config.json");
+        std::fs::create_dir_all(newer.parent().unwrap()).unwrap();
+        std::fs::write(&newer, r#"{"theme":"light"}"#).unwrap();
+        migrate_legacy_config(&target, &newer);
+        assert_eq!(config.theme_mode(), "dark");
+        assert!(newer.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

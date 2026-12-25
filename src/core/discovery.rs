@@ -130,6 +130,56 @@ pub fn find_strategies(version: &VersionInfo) -> Vec<String> {
     names
 }
 
+/// Удаляет папку версии zapret. После остановки процессов может потребоваться
+/// немного времени, пока Windows отпустит файлы, поэтому пробуем несколько раз.
+pub fn remove_version(version: &VersionInfo) -> Result<(), String> {
+    let path = &version.path;
+    if !path.exists() {
+        return Ok(());
+    }
+    if path.parent().is_none() {
+        return Err(format!("отказ: {} — корень диска", path.display()));
+    }
+
+    let mut last_error = None;
+    for attempt in 0..10 {
+        match std::fs::remove_dir_all(path) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                last_error = Some(err);
+                if attempt < 9 {
+                    clear_readonly(path);
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+            }
+        }
+    }
+
+    Err(match last_error {
+        Some(err) => format!("не удалось удалить {}: {err}", path.display()),
+        None => format!("не удалось удалить {}", path.display()),
+    })
+}
+
+fn clear_readonly(path: &Path) {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return;
+    };
+    if meta.is_dir() {
+        if let Ok(entries) = std::fs::read_dir(path) {
+            for entry in entries.flatten() {
+                clear_readonly(&entry.path());
+            }
+        }
+    } else {
+        let mut permissions = meta.permissions();
+        if permissions.readonly() {
+            permissions.set_readonly(false);
+            let _ = std::fs::set_permissions(path, permissions);
+        }
+    }
+}
+
 /// Натуральное сравнение: ALT2 идёт раньше ALT10.
 pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     let mut ai = a.chars().peekable();
@@ -214,6 +264,27 @@ mod tests {
         assert!(versions[1].has_youtube_ws);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn removes_version_directory() {
+        let dir =
+            std::env::temp_dir().join(format!("zapretgui-discovery-remove-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let version_dir = dir.join("zapret-1.0");
+        std::fs::create_dir_all(version_dir.join("bin")).unwrap();
+        let binary = version_dir.join("bin").join("winws.exe");
+        std::fs::write(&binary, b"").unwrap();
+        let version = VersionInfo {
+            name: "zapret-1.0".into(),
+            path: version_dir.clone(),
+            binary,
+            has_youtube_ws: false,
+        };
+
+        remove_version(&version).unwrap();
+        assert!(!version_dir.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -2,6 +2,7 @@ use crate::core::strategy::LaunchSpec;
 use std::io::{BufRead, BufReader, Read};
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
@@ -13,8 +14,13 @@ use windows_sys::Win32::System::JobObjects::{
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+struct RunningChild {
+    child: Child,
+    exe: PathBuf,
+}
+
 pub struct Runner {
-    child: Mutex<Option<Child>>,
+    child: Mutex<Option<RunningChild>>,
     /// Job Object с флагом KILL_ON_JOB_CLOSE: если приложение завершится
     /// аварийно, winws не останется висеть в системе.
     job: HANDLE,
@@ -49,8 +55,8 @@ impl Runner {
     {
         {
             let mut guard = self.child.lock().unwrap();
-            if let Some(child) = guard.as_mut() {
-                if child.try_wait().ok().flatten().is_none() {
+            if let Some(running) = guard.as_mut() {
+                if running.child.try_wait().ok().flatten().is_none() {
                     return Err("стратегия уже запущена".into());
                 }
                 *guard = None;
@@ -84,33 +90,48 @@ impl Runner {
             pump(err, cb);
         }
 
-        *self.child.lock().unwrap() = Some(child);
+        *self.child.lock().unwrap() = Some(RunningChild {
+            child,
+            exe: spec.binary.clone(),
+        });
         Ok(())
     }
 
     pub fn stop(&self) -> Result<(), String> {
         let mut guard = self.child.lock().unwrap();
-        let Some(mut child) = guard.take() else {
+        let Some(mut running) = guard.take() else {
             return Ok(());
         };
-        child
+        running
+            .child
             .kill()
             .map_err(|e| format!("не удалось остановить процесс: {e}"))?;
-        let _ = child.wait();
+        let _ = running.child.wait();
         Ok(())
     }
 
     pub fn is_running(&self) -> bool {
+        self.running_exe().is_some()
+    }
+
+    /// Путь к бинарнику запущенного этим экземпляром процесса.
+    pub fn running_exe(&self) -> Option<PathBuf> {
         let mut guard = self.child.lock().unwrap();
-        if let Some(child) = guard.as_mut() {
-            match child.try_wait() {
-                Ok(None) => return true,
+        if let Some(running) = guard.as_mut() {
+            match running.child.try_wait() {
+                Ok(None) => return Some(running.exe.clone()),
                 _ => {
                     *guard = None;
                 }
             }
         }
-        false
+        None
+    }
+
+    pub fn running_in_dir(&self, dir: &Path) -> bool {
+        self.running_exe()
+            .map(|exe| crate::core::service::path_is_within(&exe, dir))
+            .unwrap_or(false)
     }
 }
 
